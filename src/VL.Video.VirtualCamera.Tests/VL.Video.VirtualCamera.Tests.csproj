@@ -24,6 +24,8 @@
          A ProjectReference would drag VL runtime assemblies into the test output
          and break VL.TestFramework; linked sources keep the output clean. -->
     <Compile Include="..\shared\*.cs" Link="Shared\%(Filename)%(Extension)" />
+    <!-- VL free logic of the node assembly under test, linked for the same reason -->
+    <Compile Include="..\VL.Video.VirtualCamera\StartRetryTimer.cs" Link="Shared\StartRetryTimer.cs" />
   </ItemGroup>
 
 </Project>

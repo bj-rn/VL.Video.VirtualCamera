@@ -51,11 +51,7 @@ namespace VL.Video.VirtualCamera
         private MemoryOwner<byte>? copyBuffer;
 
         private bool running;
-        // Sentinel for "never attempted": negative enough that the retry interval
-        // has always elapsed, but safe from overflow when subtracted from
-        // Environment.TickCount64 (long.MinValue would wrap around)
-        private const long NeverAttempted = -StartRetryIntervalMilliseconds;
-        private long lastStartAttempt = NeverAttempted;
+        private readonly StartRetryTimer startRetry = new(StartRetryIntervalMilliseconds);
         private volatile string statusText = StatusStopped;
 
         /// <summary>
@@ -101,8 +97,7 @@ namespace VL.Video.VirtualCamera
                 }
             }
 
-            if (this.enabled && !running &&
-                Environment.TickCount64 - lastStartAttempt >= StartRetryIntervalMilliseconds)
+            if (this.enabled && !running && startRetry.ShouldAttempt(Environment.TickCount64))
             {
                 TryStart();
             }
@@ -127,7 +122,7 @@ namespace VL.Video.VirtualCamera
 
         private void TryStart()
         {
-            lastStartAttempt = Environment.TickCount64;
+            startRetry.MarkAttempt(Environment.TickCount64);
 
             if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
             {
@@ -223,7 +218,7 @@ namespace VL.Video.VirtualCamera
             writer = null;
 
             running = false;
-            lastStartAttempt = NeverAttempted;
+            startRetry.Reset();
         }
 
         private Task<Unit> SendAsync(IResourceProvider<VideoFrame> provider)
