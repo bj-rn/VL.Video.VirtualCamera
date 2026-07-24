@@ -26,7 +26,7 @@
     <file src="..\lib\**\VL.Video.VirtualCamera.xml" target="lib\" />
     <file src="..\*.vl" target="" />
     <file src="..\help\**" target="help\" />
-    <file src="..\virtualcam\**" target="virtualcam\" />
+    <file src="..\virtualcam\**" target="virtualcam\" exclude="..\virtualcam\*.pdb" />
     <file src="..\README.md" target="docs\" />
   </files>
 </package>

@@ -168,6 +168,15 @@ Two groups of tests, both run on Windows 10 or 11 without registering anything:
    environment variable). This validates the node import, all pin names and the
    help patch wiring without opening the editor.
 
+After publishing the media source DLL there is an additional in process smoke
+test that drives it exactly like the Frame Server would (DllGetClassObject,
+class factory, activation, presentation descriptor), without registration and
+on any Windows version:
+
+```
+dotnet run --project tools\VCamSmokeTest -c Release
+```
+
 End to end verification (camera visible in apps) requires a Windows 11 machine:
 register, open the help patch, then check the feed in the Windows Camera app,
 OBS and a browser. To unload the media source DLL between iterations restart
