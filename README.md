@@ -182,6 +182,13 @@ register, open the help patch, then check the feed in the Windows Camera app,
 OBS and a browser. To unload the media source DLL between iterations restart
 the "Windows Camera Frame Server" service.
 
+## Credits
+
+The media source is a port of Simon Mourier's
+[VCamNetSample](https://github.com/smourier/VCamNetSample), a .NET
+implementation of a Windows 11 virtual camera. Its AOT variant also showed the
+way for hosting source generated COM under NativeAOT.
+
 ## License
 
 MIT, see [LICENSE](LICENSE).
