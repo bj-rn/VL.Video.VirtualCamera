@@ -6,9 +6,11 @@
 lib/*/*.json
 lib/*/*.pdb
 
-# The AOT published media source binary is produced by publish-vcamsource.cmd
-# (or CI) and is not committed
-virtualcam/*.dll
+# The AOT published media source DLL IS committed so a cloned repo works as a
+# package without the C++ toolchain (clone and go, same as lib/). Re-commit it
+# deliberately when the media source changes, not on every rebuild: the AOT
+# output is a 2 MB binary that differs on every publish. Debug artifacts stay
+# out.
 virtualcam/*.pdb
 virtualcam/*.exp
 virtualcam/*.lib
