@@ -1,0 +1,429 @@
+#nullable enable
+using System.Collections.Concurrent;
+using System.ComponentModel;
+using System.Reactive;
+using System.Reactive.Disposables;
+using System.Reactive.Linq;
+using System.Runtime.InteropServices;
+using CommunityToolkit.HighPerformance.Buffers;
+using Stride.Core.Mathematics;
+using VL.Core.Import;
+using VL.Lib.Basics.Imaging;
+using VL.Lib.Basics.Resources;
+using VL.Lib.Basics.Video;
+using VL.Video.VirtualCamera.MF;
+
+using Windows.Win32.Foundation;
+using Windows.Win32.System.Registry;
+
+using static Windows.Win32.PInvoke;
+
+namespace VL.Video.VirtualCamera
+{
+    /// <summary>
+    /// Shares a video stream as a Windows virtual camera so other apps (Teams,
+    /// browsers, the Windows Camera app) can use it as a webcam. Feed it with
+    /// TextureToVideoStream (Stride) or SKImageToVideoStream (Skia). Requires
+    /// Windows 11 and a one time registration of the camera media source, see the
+    /// register.cmd script in the virtualcam folder of this package.
+    /// </summary>
+    [ProcessNode]
+    public sealed class VirtualCamera : IDisposable
+    {
+        private const string StatusStopped = "Stopped";
+        private const string StatusRunning = "Running";
+        private const long StartRetryIntervalMilliseconds = 5000;
+        private const int E_ACCESSDENIED = unchecked((int)0x80070005);
+
+        private readonly SerialDisposable videoStreamSubscription = new();
+
+        private VideoStream? videoStream;
+        private string friendlyName = VCamProtocol.DefaultFriendlyName;
+        private Int2 size = new(VCamProtocol.DefaultWidth, VCamProtocol.DefaultHeight);
+        private float fps = VCamProtocol.DefaultFpsNumerator;
+        private bool enabled;
+
+        private VCamRingBufferWriter? writer;
+        private VirtualCameraHost? camera;
+        private IDisposable? mfHandle;
+        private BlockingCollection<(TaskCompletionSource<Unit> tcs, IResourceHandle<VideoFrame> handle)>? frames;
+        private Task? sendTask;
+        private MemoryOwner<byte>? copyBuffer;
+
+        private bool running;
+        private long lastStartAttempt = long.MinValue;
+        private volatile string statusText = StatusStopped;
+
+        /// <summary>
+        /// Updates the virtual camera. Changing the friendly name, size or frame rate
+        /// restarts the camera, consuming apps reconnect automatically.
+        /// </summary>
+        /// <param name="isRunning">True while the virtual camera is up and available to other apps.</param>
+        /// <param name="status">Human readable state of the camera, shows registration and startup errors.</param>
+        /// <param name="videoStream">The frames to share, as produced by TextureToVideoStream or SKImageToVideoStream.</param>
+        /// <param name="size">Output resolution of the camera in pixels. Incoming frames of a different size are scaled and letterboxed. Applied on camera start.</param>
+        /// <param name="friendlyName">Name of the camera as shown to consuming apps.</param>
+        /// <param name="fps">Advertised frame rate of the camera. Applied on camera start.</param>
+        /// <param name="enabled">Turns the virtual camera on or off. While off the camera is removed from the system.</param>
+        public void Update(
+            out bool isRunning,
+            out string status,
+            VideoStream? videoStream,
+            [DefaultValue(typeof(Int2), "1920, 1080")] Int2 size,
+            string friendlyName = VCamProtocol.DefaultFriendlyName,
+            float fps = 60f,
+            bool enabled = true)
+        {
+            if (string.IsNullOrWhiteSpace(friendlyName))
+                friendlyName = VCamProtocol.DefaultFriendlyName;
+            size.X = Math.Clamp(size.X & ~1, 2, VCamProtocol.MaxDimension);
+            size.Y = Math.Clamp(size.Y & ~1, 2, VCamProtocol.MaxDimension);
+
+            if (friendlyName != this.friendlyName || size != this.size || fps != this.fps)
+            {
+                this.friendlyName = friendlyName;
+                this.size = size;
+                this.fps = fps;
+                TearDown();
+            }
+
+            if (enabled != this.enabled)
+            {
+                this.enabled = enabled;
+                if (!enabled)
+                {
+                    TearDown();
+                    statusText = StatusStopped;
+                }
+            }
+
+            if (this.enabled && !running &&
+                Environment.TickCount64 - lastStartAttempt >= StartRetryIntervalMilliseconds)
+            {
+                TryStart();
+            }
+
+            if (!ReferenceEquals(videoStream, this.videoStream))
+            {
+                this.videoStream = videoStream;
+                videoStreamSubscription.Disposable = videoStream?.Frames
+                    .SelectMany(f => SendAsync(f))
+                    .Subscribe(
+                        onNext: _ => { },
+                        onError: e => statusText = $"Video stream error: {e.Message}");
+            }
+
+            // Keep the media source showing the last frame while this process is alive,
+            // also when the video stream currently delivers no new frames
+            writer?.Heartbeat();
+
+            isRunning = running;
+            status = statusText;
+        }
+
+        private void TryStart()
+        {
+            lastStartAttempt = Environment.TickCount64;
+
+            if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
+            {
+                statusText = "Virtual camera requires Windows 11.";
+                return;
+            }
+
+            if (!TryGetRegisteredServerPath(out var serverPath))
+            {
+                statusText = "Media source not registered. Run virtualcam\\register.cmd as administrator.";
+                return;
+            }
+            if (!File.Exists(serverPath))
+            {
+                statusText = $"Registered media source DLL not found at {serverPath}. Re-run virtualcam\\register.cmd as administrator.";
+                return;
+            }
+
+            try
+            {
+                // The header must be complete before the camera starts, the media
+                // source reads size and frame rate from it on activation
+                var (fpsNumerator, fpsDenominator) = ToRational(fps);
+                writer = VCamRingBufferWriter.Create(size.X, size.Y, fpsNumerator, fpsDenominator);
+            }
+            catch (IOException)
+            {
+                statusText = "Virtual camera frame buffer is in use by another instance.";
+                return;
+            }
+            catch (Exception e)
+            {
+                statusText = $"Failed to create the frame buffer: {e.Message}";
+                return;
+            }
+
+            try
+            {
+                mfHandle = MediaFoundation.Use();
+                camera = VirtualCameraHost.Create(friendlyName);
+            }
+            // Marshal maps E_ACCESSDENIED to UnauthorizedAccessException, so match on
+            // the HResult rather than the exception type
+            catch (Exception e) when (e.HResult == E_ACCESSDENIED)
+            {
+                CleanUpAfterFailedStart();
+                statusText = "Access denied starting the virtual camera. The media source DLL must be readable by the Frame Server service, re-run virtualcam\\register.cmd (it installs to ProgramData).";
+                return;
+            }
+            catch (Exception e)
+            {
+                CleanUpAfterFailedStart();
+                statusText = $"Failed to start the virtual camera: {e.Message}";
+                return;
+            }
+
+            frames = new(boundedCapacity: 1);
+            sendTask = Task.Run(() => RunSendLoopAsync(frames, writer!));
+            running = true;
+            statusText = StatusRunning;
+        }
+
+        private void CleanUpAfterFailedStart()
+        {
+            if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
+                camera?.Dispose();
+            camera = null;
+            mfHandle?.Dispose();
+            mfHandle = null;
+            writer?.Dispose();
+            writer = null;
+        }
+
+        private void TearDown()
+        {
+            if (frames is not null)
+            {
+                frames.CompleteAdding();
+                try { sendTask?.Wait(); } catch { }
+                frames.Dispose();
+                frames = null;
+                sendTask = null;
+            }
+
+            if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
+                camera?.Dispose();
+            camera = null;
+            mfHandle?.Dispose();
+            mfHandle = null;
+            // The frame buffer file stays on disk, the media source detects the
+            // missing heartbeat and falls back to black frames
+            writer?.Dispose();
+            writer = null;
+
+            running = false;
+            lastStartAttempt = long.MinValue;
+        }
+
+        private Task<Unit> SendAsync(IResourceProvider<VideoFrame> provider)
+        {
+            var queue = frames;
+            if (queue is null || queue.IsAddingCompleted)
+                return Task.FromResult(Unit.Default);
+
+            var handle = provider?.GetHandle();
+            if (handle?.Resource is null)
+            {
+                handle?.Dispose();
+                return Task.FromResult(Unit.Default);
+            }
+
+            var tcs = new TaskCompletionSource<Unit>();
+            try
+            {
+                // Bounded capacity of one: blocks the producing thread until the
+                // previous frame was written, newest frame wins
+                queue.Add((tcs, handle));
+            }
+            catch (InvalidOperationException)
+            {
+                // The queue completed while we were adding (camera teardown)
+                handle.Dispose();
+                return Task.FromResult(Unit.Default);
+            }
+            return tcs.Task;
+        }
+
+        private async Task RunSendLoopAsync(
+            BlockingCollection<(TaskCompletionSource<Unit> tcs, IResourceHandle<VideoFrame> handle)> queue,
+            VCamRingBufferWriter writer)
+        {
+            foreach (var (tcs, handle) in queue.GetConsumingEnumerable())
+            {
+                try
+                {
+                    var frame = handle.Resource;
+                    if (frame is not null)
+                        await WriteFrameAsync(frame, writer);
+                    tcs.SetResult(default);
+                }
+                catch (Exception e)
+                {
+                    statusText = $"Failed to write a frame: {e.Message}";
+                    tcs.SetResult(default);
+                }
+                finally
+                {
+                    handle.Dispose();
+                }
+            }
+        }
+
+        private async Task WriteFrameAsync(VideoFrame frame, VCamRingBufferWriter writer)
+        {
+            bool swapRedBlue;
+            switch (frame.PixelFormat)
+            {
+                case PixelFormat.B8G8R8A8:
+                case PixelFormat.B8G8R8X8:
+                    swapRedBlue = false;
+                    break;
+                case PixelFormat.R8G8B8A8:
+                case PixelFormat.R8G8B8X8:
+                    swapRedBlue = true;
+                    break;
+                default:
+                    statusText = $"Unsupported pixel format {frame.PixelFormat}, expected an 8 bit BGRA or RGBA frame.";
+                    return;
+            }
+
+            if (!frame.TryGetMemory(out var memory))
+            {
+                // Not contiguous (row pitch) or not CPU backed, flatten into a reusable buffer
+                var length = frame.LengthInBytes;
+                if (copyBuffer is null || copyBuffer.Length < length)
+                {
+                    copyBuffer?.Dispose();
+                    copyBuffer = MemoryOwner<byte>.Allocate(length);
+                }
+                await frame.CopyToAsync(copyBuffer.Memory);
+                memory = copyBuffer.Memory[..length];
+            }
+
+            WriteToSlot(memory, frame.Width, frame.Height, swapRedBlue, writer);
+            statusText = StatusRunning;
+        }
+
+        // Separate synchronous method because spans cannot cross awaits
+        private static void WriteToSlot(ReadOnlyMemory<byte> memory, int width, int height,
+            bool swapRedBlue, VCamRingBufferWriter writer)
+        {
+            var destination = writer.BeginWriteSlot();
+            try
+            {
+                CopyPixels(memory.Span, width, height, swapRedBlue,
+                    writer.Width, writer.Height, destination);
+            }
+            finally
+            {
+                writer.EndWriteSlot();
+            }
+        }
+
+        /// <summary>
+        /// Copies the source frame into the camera sized destination. Fast path is a
+        /// straight copy, otherwise the image is scaled with nearest neighbor
+        /// sampling, letterboxed with black bars and swizzled to BGRA as needed.
+        /// </summary>
+        private static void CopyPixels(ReadOnlySpan<byte> source, int sourceWidth, int sourceHeight,
+            bool swapRedBlue, int targetWidth, int targetHeight, Span<byte> destination)
+        {
+            if (sourceWidth == targetWidth && sourceHeight == targetHeight && !swapRedBlue)
+            {
+                source[..destination.Length].CopyTo(destination);
+                return;
+            }
+
+            destination.Clear();
+
+            var scale = Math.Min((double)targetWidth / sourceWidth, (double)targetHeight / sourceHeight);
+            var scaledWidth = Math.Max(1, (int)Math.Round(sourceWidth * scale));
+            var scaledHeight = Math.Max(1, (int)Math.Round(sourceHeight * scale));
+            var offsetX = (targetWidth - scaledWidth) / 2;
+            var offsetY = (targetHeight - scaledHeight) / 2;
+
+            for (var y = 0; y < scaledHeight; y++)
+            {
+                var sourceY = Math.Min((int)((long)y * sourceHeight / scaledHeight), sourceHeight - 1);
+                var sourceRow = source.Slice(sourceY * sourceWidth * 4, sourceWidth * 4);
+                var targetRow = destination.Slice(((offsetY + y) * targetWidth + offsetX) * 4, scaledWidth * 4);
+                for (var x = 0; x < scaledWidth; x++)
+                {
+                    var sourceX = Math.Min((int)((long)x * sourceWidth / scaledWidth), sourceWidth - 1);
+                    var sourcePixel = sourceRow.Slice(sourceX * 4, 4);
+                    var targetPixel = targetRow.Slice(x * 4, 4);
+                    if (swapRedBlue)
+                    {
+                        targetPixel[0] = sourcePixel[2];
+                        targetPixel[1] = sourcePixel[1];
+                        targetPixel[2] = sourcePixel[0];
+                    }
+                    else
+                    {
+                        targetPixel[0] = sourcePixel[0];
+                        targetPixel[1] = sourcePixel[1];
+                        targetPixel[2] = sourcePixel[2];
+                    }
+                    targetPixel[3] = 255;
+                }
+            }
+        }
+
+        private static (int numerator, int denominator) ToRational(float fps)
+        {
+            if (fps <= 0)
+                return (VCamProtocol.DefaultFpsNumerator, VCamProtocol.DefaultFpsDenominator);
+
+            var numerator = (int)Math.Round(fps * 1000);
+            var denominator = 1000;
+            var divisor = (int)System.Numerics.BigInteger.GreatestCommonDivisor(numerator, denominator);
+            return (numerator / divisor, denominator / divisor);
+        }
+
+        /// <summary>
+        /// Reads the InprocServer32 path of the registered media source CLSID from
+        /// HKLM, returns false when the CLSID is not registered.
+        /// </summary>
+        [System.Runtime.Versioning.SupportedOSPlatform("windows6.0.6000")]
+        private static unsafe bool TryGetRegisteredServerPath(out string serverPath)
+        {
+            serverPath = string.Empty;
+            var subKey = $"SOFTWARE\\Classes\\CLSID\\{{{VCamProtocol.SourceClsid}}}\\InprocServer32";
+            fixed (char* subKeyPointer = subKey)
+            {
+                uint byteCount = 0;
+                var error = RegGetValue(HKEY.HKEY_LOCAL_MACHINE, subKeyPointer, default(PCWSTR),
+                    REG_ROUTINE_FLAGS.RRF_RT_REG_SZ, null, null, &byteCount);
+                if (error != WIN32_ERROR.ERROR_SUCCESS || byteCount <= sizeof(char))
+                    return false;
+
+                var buffer = new char[byteCount / sizeof(char)];
+                fixed (char* bufferPointer = buffer)
+                {
+                    error = RegGetValue(HKEY.HKEY_LOCAL_MACHINE, subKeyPointer, default(PCWSTR),
+                        REG_ROUTINE_FLAGS.RRF_RT_REG_SZ, null, bufferPointer, &byteCount);
+                    if (error != WIN32_ERROR.ERROR_SUCCESS)
+                        return false;
+                    serverPath = new string(bufferPointer);
+                    return serverPath.Length > 0;
+                }
+            }
+        }
+
+        public void Dispose()
+        {
+            videoStreamSubscription.Dispose();
+            TearDown();
+            copyBuffer?.Dispose();
+            copyBuffer = null;
+        }
+    }
+}
+#nullable restore

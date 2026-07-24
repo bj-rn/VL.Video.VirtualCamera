@@ -1,0 +1,10 @@
+MFStartup
+MFShutdown
+MFCreateVirtualCamera
+IMFVirtualCamera
+MFVirtualCameraType
+MFVirtualCameraLifetime
+MFVirtualCameraAccess
+MF_VERSION
+RegGetValue
+HKEY_LOCAL_MACHINE
