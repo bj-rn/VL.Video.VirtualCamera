@@ -21,7 +21,7 @@ using static Windows.Win32.PInvoke;
 namespace VL.Video.VirtualCamera
 {
     /// <summary>
-    /// Shares a video stream as a Windows virtual camera so other apps (Teams,
+    /// Shares a video stream as a Windows virtual camera so other apps (OBS,
     /// browsers, the Windows Camera app) can use it as a webcam. Feed it with
     /// TextureToVideoStream (Stride) or SKImageToVideoStream (Skia). Requires
     /// Windows 11 and a one time registration of the camera media source, see the

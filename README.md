@@ -1,7 +1,7 @@
 # VL.Video.VirtualCamera
 
 A Windows 11 virtual camera for [vvvv gamma](https://vvvv.org): share any Stride
-texture or Skia image as a webcam that other apps (Teams, browsers, OBS, the
+texture or Skia image as a webcam that other apps (OBS, browsers, the
 Windows Camera app) can select as a video source.
 
 The package provides a single `VirtualCamera [Video]` node. It consumes a

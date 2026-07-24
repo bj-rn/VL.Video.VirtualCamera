@@ -11,7 +11,7 @@
     <requireLicenseAcceptance>false</requireLicenseAcceptance>
     <description>
         Windows 11 virtual camera output for vvvv gamma: share any Stride texture or
-        Skia image as a webcam that Teams, browsers and the Windows Camera app can
+        Skia image as a webcam that OBS, browsers and the Windows Camera app can
         use. A VirtualCamera node consumes a VideoStream (TextureToVideoStream or
         SKImageToVideoStream) and feeds a Media Foundation virtual camera through a
         shared memory ring buffer. Includes the media source COM DLL and one time
