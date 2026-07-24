@@ -54,8 +54,8 @@ is:
 | Pin | Type | Default | Description |
 |---|---|---|---|
 | Video Stream | VideoStream | | The frames to share, as produced by TextureToVideoStream or SKImageToVideoStream. |
-| Size | Int2 | 1920, 1080 | Output resolution of the camera. Incoming frames of a different size are scaled and letterboxed with black bars. Applied on camera start. |
 | Friendly Name | String | vvvv Virtual Camera | Name of the camera as shown to consuming apps. |
+| Size | Int2 | 1920, 1080 | Output resolution of the camera. Incoming frames of a different size are scaled and letterboxed with black bars. Applied on camera start. |
 | Fps | Float32 | 60 | Advertised frame rate. Applied on camera start. |
 | Enabled | Boolean | True | Turns the camera on or off. While off the camera is removed from the system. |
 | Is Running | Boolean | | True while the camera is up and available to other apps. |

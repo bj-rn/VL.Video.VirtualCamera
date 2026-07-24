@@ -61,16 +61,16 @@ namespace VL.Video.VirtualCamera
         /// <param name="isRunning">True while the virtual camera is up and available to other apps.</param>
         /// <param name="status">Human readable state of the camera, shows registration and startup errors.</param>
         /// <param name="videoStream">The frames to share, as produced by TextureToVideoStream or SKImageToVideoStream.</param>
-        /// <param name="size">Output resolution of the camera in pixels. Incoming frames of a different size are scaled and letterboxed. Applied on camera start.</param>
         /// <param name="friendlyName">Name of the camera as shown to consuming apps.</param>
+        /// <param name="size">Output resolution of the camera in pixels. Incoming frames of a different size are scaled and letterboxed. Applied on camera start.</param>
         /// <param name="fps">Advertised frame rate of the camera. Applied on camera start.</param>
         /// <param name="enabled">Turns the virtual camera on or off. While off the camera is removed from the system.</param>
         public void Update(
             out bool isRunning,
             out string status,
             VideoStream? videoStream,
+            [DefaultValue(VCamProtocol.DefaultFriendlyName)] string friendlyName,
             [DefaultValue(typeof(Int2), "1920, 1080")] Int2 size,
-            string friendlyName = VCamProtocol.DefaultFriendlyName,
             float fps = 60f,
             bool enabled = true)
         {

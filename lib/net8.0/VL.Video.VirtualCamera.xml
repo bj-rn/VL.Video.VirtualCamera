@@ -32,7 +32,7 @@
             register.cmd script in the virtualcam folder of this package.
             </summary>
         </member>
-        <member name="M:VL.Video.VirtualCamera.VirtualCamera.Update(System.Boolean@,System.String@,VL.Lib.Basics.Video.VideoStream,Stride.Core.Mathematics.Int2,System.String,System.Single,System.Boolean)">
+        <member name="M:VL.Video.VirtualCamera.VirtualCamera.Update(System.Boolean@,System.String@,VL.Lib.Basics.Video.VideoStream,System.String,Stride.Core.Mathematics.Int2,System.Single,System.Boolean)">
             <summary>
             Updates the virtual camera. Changing the friendly name, size or frame rate
             restarts the camera, consuming apps reconnect automatically.
@@ -40,8 +40,8 @@
             <param name="isRunning">True while the virtual camera is up and available to other apps.</param>
             <param name="status">Human readable state of the camera, shows registration and startup errors.</param>
             <param name="videoStream">The frames to share, as produced by TextureToVideoStream or SKImageToVideoStream.</param>
-            <param name="size">Output resolution of the camera in pixels. Incoming frames of a different size are scaled and letterboxed. Applied on camera start.</param>
             <param name="friendlyName">Name of the camera as shown to consuming apps.</param>
+            <param name="size">Output resolution of the camera in pixels. Incoming frames of a different size are scaled and letterboxed. Applied on camera start.</param>
             <param name="fps">Advertised frame rate of the camera. Applied on camera start.</param>
             <param name="enabled">Turns the virtual camera on or off. While off the camera is removed from the system.</param>
         </member>
