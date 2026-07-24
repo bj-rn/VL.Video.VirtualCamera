@@ -1,0 +1,62 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "VL.Video.VirtualCamera", "VL.Video.VirtualCamera.csproj", "{9FF10816-F1BB-41DD-909E-AAA40059E1BE}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "VL.Video.VCamSource", "..\src-vcam\VL.Video.VCamSource.csproj", "{023DB6B3-F6D1-4862-8695-26C12622460F}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "VL.Video.VirtualCamera.Tests", "..\tests\VL.Video.VirtualCamera.Tests\VL.Video.VirtualCamera.Tests.csproj", "{53E56F8C-176B-4951-8EC3-7C2203290187}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Debug|x64 = Debug|x64
+		Debug|x86 = Debug|x86
+		Release|Any CPU = Release|Any CPU
+		Release|x64 = Release|x64
+		Release|x86 = Release|x86
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{9FF10816-F1BB-41DD-909E-AAA40059E1BE}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{9FF10816-F1BB-41DD-909E-AAA40059E1BE}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{9FF10816-F1BB-41DD-909E-AAA40059E1BE}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{9FF10816-F1BB-41DD-909E-AAA40059E1BE}.Debug|x64.Build.0 = Debug|Any CPU
+		{9FF10816-F1BB-41DD-909E-AAA40059E1BE}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{9FF10816-F1BB-41DD-909E-AAA40059E1BE}.Debug|x86.Build.0 = Debug|Any CPU
+		{9FF10816-F1BB-41DD-909E-AAA40059E1BE}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{9FF10816-F1BB-41DD-909E-AAA40059E1BE}.Release|Any CPU.Build.0 = Release|Any CPU
+		{9FF10816-F1BB-41DD-909E-AAA40059E1BE}.Release|x64.ActiveCfg = Release|Any CPU
+		{9FF10816-F1BB-41DD-909E-AAA40059E1BE}.Release|x64.Build.0 = Release|Any CPU
+		{9FF10816-F1BB-41DD-909E-AAA40059E1BE}.Release|x86.ActiveCfg = Release|Any CPU
+		{9FF10816-F1BB-41DD-909E-AAA40059E1BE}.Release|x86.Build.0 = Release|Any CPU
+		{023DB6B3-F6D1-4862-8695-26C12622460F}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{023DB6B3-F6D1-4862-8695-26C12622460F}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{023DB6B3-F6D1-4862-8695-26C12622460F}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{023DB6B3-F6D1-4862-8695-26C12622460F}.Debug|x64.Build.0 = Debug|Any CPU
+		{023DB6B3-F6D1-4862-8695-26C12622460F}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{023DB6B3-F6D1-4862-8695-26C12622460F}.Debug|x86.Build.0 = Debug|Any CPU
+		{023DB6B3-F6D1-4862-8695-26C12622460F}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{023DB6B3-F6D1-4862-8695-26C12622460F}.Release|Any CPU.Build.0 = Release|Any CPU
+		{023DB6B3-F6D1-4862-8695-26C12622460F}.Release|x64.ActiveCfg = Release|Any CPU
+		{023DB6B3-F6D1-4862-8695-26C12622460F}.Release|x64.Build.0 = Release|Any CPU
+		{023DB6B3-F6D1-4862-8695-26C12622460F}.Release|x86.ActiveCfg = Release|Any CPU
+		{023DB6B3-F6D1-4862-8695-26C12622460F}.Release|x86.Build.0 = Release|Any CPU
+		{53E56F8C-176B-4951-8EC3-7C2203290187}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{53E56F8C-176B-4951-8EC3-7C2203290187}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{53E56F8C-176B-4951-8EC3-7C2203290187}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{53E56F8C-176B-4951-8EC3-7C2203290187}.Debug|x64.Build.0 = Debug|Any CPU
+		{53E56F8C-176B-4951-8EC3-7C2203290187}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{53E56F8C-176B-4951-8EC3-7C2203290187}.Debug|x86.Build.0 = Debug|Any CPU
+		{53E56F8C-176B-4951-8EC3-7C2203290187}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{53E56F8C-176B-4951-8EC3-7C2203290187}.Release|Any CPU.Build.0 = Release|Any CPU
+		{53E56F8C-176B-4951-8EC3-7C2203290187}.Release|x64.ActiveCfg = Release|Any CPU
+		{53E56F8C-176B-4951-8EC3-7C2203290187}.Release|x64.Build.0 = Release|Any CPU
+		{53E56F8C-176B-4951-8EC3-7C2203290187}.Release|x86.ActiveCfg = Release|Any CPU
+		{53E56F8C-176B-4951-8EC3-7C2203290187}.Release|x86.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+EndGlobal

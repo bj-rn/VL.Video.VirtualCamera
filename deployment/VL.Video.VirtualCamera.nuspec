@@ -1,0 +1,32 @@
+<?xml version="1.0"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2011/10/nuspec.xsd">
+  <metadata>
+    <id>VL.Video.VirtualCamera</id>
+    <version>0.1.0</version>
+    <title>VL.Video.VirtualCamera</title>
+    <authors>bj-rn</authors>
+    <owners>bj-rn</owners>
+    <projectUrl>https://github.com/bj-rn/VL.Video.VirtualCamera</projectUrl>
+    <repository type="git" url="https://github.com/bj-rn/VL.Video.VirtualCamera.git" />
+    <requireLicenseAcceptance>false</requireLicenseAcceptance>
+    <description>
+        Windows 11 virtual camera output for vvvv gamma: share any Stride texture or
+        Skia image as a webcam that Teams, browsers and the Windows Camera app can
+        use. A VirtualCamera node consumes a VideoStream (TextureToVideoStream or
+        SKImageToVideoStream) and feeds a Media Foundation virtual camera through a
+        shared memory ring buffer. Includes the media source COM DLL and one time
+        registration scripts, see the virtualcam folder inside the package.
+    </description>
+    <tags>VL, vvvv, gamma, video, virtual camera, vcam, webcam, mediafoundation, stride, skia</tags>
+    <license type="expression">MIT</license>
+    <readme>docs\README.md</readme>
+  </metadata>
+  <files>
+    <file src="..\lib\**\VL.Video.VirtualCamera.dll" target="lib\" />
+    <file src="..\lib\**\VL.Video.VirtualCamera.xml" target="lib\" />
+    <file src="..\*.vl" target="" />
+    <file src="..\help\**" target="help\" />
+    <file src="..\virtualcam\**" target="virtualcam\" />
+    <file src="..\README.md" target="docs\" />
+  </files>
+</package>
