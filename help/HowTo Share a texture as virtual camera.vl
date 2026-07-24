@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Document xmlns:p="property" Id="ueTd1O4hwF7v1qIv7vSG1n" LanguageVersion="2025.7.4" Version="0.128">
+  <NugetDependency Id="XLQMP1c03YUZviG9OJtiZ7" Location="VL.CoreLib" Version="2025.7.4" />
+  <NugetDependency Id="sPECp6jjJIXzPhPZooKHXC" Location="VL.Video.VirtualCamera" Version="0.0.0.0" />
+  <NugetDependency Id="cDtarvo0auhWhL4mQbq5ZC" Location="VL.Stride" Version="0.0.0.0" />
+  <Patch Id="mQBPU0HntAd777Cez34vBZ">
+    <Canvas Id="QSvZexW9MIDQZzBzXciGfK" DefaultCategory="Main" BordersChecked="false" CanvasType="FullCategory" />
+    <Node Name="Application" Bounds="100,100" Id="vob9wkJpdewDzjTuLKHjnL">
+      <p:NodeReference>
+        <Choice Kind="ContainerDefinition" Name="Process" />
+        <CategoryReference Kind="Category" Name="Primitive" />
+      </p:NodeReference>
+      <Patch Id="thXDTzWSCvt6X7yU1mqWfZ">
+        <Canvas Id="TMzRVdGOyvWavtbjGJJAR0" CanvasType="Group">
+          <Pad Id="QzBaSUFhgHefLRJjMKKevF" Bounds="100,60,700,30" ShowValueBox="true" isIOBox="true" Value="HowTo Share a texture as virtual camera">
+            <p:TypeAnnotation LastCategoryFullName="Primitive" LastDependency="CoreLibBasics.vl">
+              <Choice Kind="TypeFlag" Name="String" />
+            </p:TypeAnnotation>
+            <p:ValueBoxSettings>
+              <p:fontsize p:Type="Int32">14</p:fontsize>
+              <p:stringtype p:Assembly="VL.Core" p:Type="VL.Core.StringType">Comment</p:stringtype>
+            </p:ValueBoxSettings>
+          </Pad>
+          <Pad Id="7KARBMlBWLblGnqNOxpozu" Bounds="100,110,700,60" ShowValueBox="true" isIOBox="true" Value="Requires Windows 11. Before first use run virtualcam\register.cmd (found in this package) once as administrator. Connect any Stride texture (for example from a Camera or RenderTexture) to the Input of TextureToVideoStream, then verify the feed in the Windows Camera app, OBS or a browser.">
+            <p:TypeAnnotation LastCategoryFullName="Primitive" LastDependency="CoreLibBasics.vl">
+              <Choice Kind="TypeFlag" Name="String" />
+            </p:TypeAnnotation>
+            <p:ValueBoxSettings>
+              <p:fontsize p:Type="Int32">9</p:fontsize>
+              <p:stringtype p:Assembly="VL.Core" p:Type="VL.Core.StringType">Comment</p:stringtype>
+            </p:ValueBoxSettings>
+          </Pad>
+          <Pad Id="4kap6l7vqFhBrrP0JtwUlJ" Bounds="100,470,700,45" ShowValueBox="true" isIOBox="true" Value="The camera is removed when Enabled is false or the patch stops. Consuming apps then show black until the camera returns. For Skia use SKImageToVideoStream instead of TextureToVideoStream.">
+            <p:TypeAnnotation LastCategoryFullName="Primitive" LastDependency="CoreLibBasics.vl">
+              <Choice Kind="TypeFlag" Name="String" />
+            </p:TypeAnnotation>
+            <p:ValueBoxSettings>
+              <p:fontsize p:Type="Int32">9</p:fontsize>
+              <p:stringtype p:Assembly="VL.Core" p:Type="VL.Core.StringType">Comment</p:stringtype>
+            </p:ValueBoxSettings>
+          </Pad>
+          <Node Bounds="120,220,180,26" Id="3aBWszvMp7FDFPrLG03bUL">
+            <p:NodeReference LastCategoryFullName="Stride.Video" LastDependency="VL.Stride.Video.vl">
+              <Choice Kind="NodeFlag" Name="Node" Fixed="true" />
+              <Choice Kind="ProcessAppFlag" Name="TextureToVideoStream" />
+            </p:NodeReference>
+            <Pin Id="35vzxOevsV9lh0eZs80UQa" Name="Input" Kind="InputPin" />
+            <Pin Id="veb09ydvQAohW5at1WitFk" Name="Metadata" Kind="InputPin" />
+            <Pin Id="4Uiqgg7vb0vTAHNxEgIw5z" Name="Output" Kind="OutputPin" />
+          </Node>
+          <Node Bounds="120,320,180,26" Id="wzTYzz7TlXLAa6HIHxoVYo">
+            <p:NodeReference LastCategoryFullName="Video" LastDependency="VL.Video.VirtualCamera.vl">
+              <Choice Kind="NodeFlag" Name="Node" Fixed="true" />
+              <Choice Kind="ProcessAppFlag" Name="VirtualCamera" />
+            </p:NodeReference>
+            <Pin Id="m3vJV3I2aIf5YjN8g8n8EN" Name="Video Stream" Kind="InputPin" />
+            <Pin Id="7zgGfwOL7ZQ7CQdfT3Aiw2" Name="Size" Kind="InputPin" />
+            <Pin Id="UVYYu8GghQZOvvcENLdFB5" Name="Friendly Name" Kind="InputPin" />
+            <Pin Id="eQWxU0ejxWQ5VBi71G5Rsz" Name="Fps" Kind="InputPin" />
+            <Pin Id="XoUh2Fgp5hrOq72xeF2xT3" Name="Enabled" Kind="InputPin" />
+            <Pin Id="xqQRWGKN9jDftiSnxP37Qi" Name="Is Running" Kind="OutputPin" />
+            <Pin Id="D6La53bpPuVTqeHbiPVhY7" Name="Status" Kind="OutputPin" />
+          </Node>
+          <Pad Id="BAEJUrHcuLcFcJ5wBGlKKJ" Comment="Enabled" Bounds="320,280,35,35" ShowValueBox="true" isIOBox="true" Value="True">
+            <p:TypeAnnotation LastCategoryFullName="Primitive" LastDependency="CoreLibBasics.vl">
+              <Choice Kind="TypeFlag" Name="Boolean" />
+            </p:TypeAnnotation>
+          </Pad>
+          <Pad Id="APsoVMgdcjA5uALlZkYmz9" Comment="Is Running" Bounds="120,400,35,35" ShowValueBox="true" isIOBox="true">
+            <p:TypeAnnotation LastCategoryFullName="Primitive" LastDependency="CoreLibBasics.vl">
+              <Choice Kind="TypeFlag" Name="Boolean" />
+            </p:TypeAnnotation>
+          </Pad>
+          <Pad Id="ra1xVmEFvDns0pRgLvwGjt" Comment="Status" Bounds="200,400,400,30" ShowValueBox="true" isIOBox="true">
+            <p:TypeAnnotation LastCategoryFullName="Primitive" LastDependency="CoreLibBasics.vl">
+              <Choice Kind="TypeFlag" Name="String" />
+            </p:TypeAnnotation>
+          </Pad>
+        </Canvas>
+        <Patch Id="JtBMvqIUtGfJDBD1TsCowx" Name="Create" />
+        <Patch Id="ZxB4tHVWCU8T26G9hP5U2F" Name="Update" />
+        <ProcessDefinition Id="ubgQWFpQyc4LJEAqx1yM3B">
+          <Fragment Id="Bk86kKBmiRvJ3aOSlGgmWV" Patch="JtBMvqIUtGfJDBD1TsCowx" Enabled="true" />
+          <Fragment Id="Ohn1yrS4WfCiQwHPUUFBuc" Patch="ZxB4tHVWCU8T26G9hP5U2F" Enabled="true" />
+        </ProcessDefinition>
+        <Link Id="4XPvaPh0mXJ0XHnXqtPNnw" Ids="4Uiqgg7vb0vTAHNxEgIw5z,m3vJV3I2aIf5YjN8g8n8EN" />
+        <Link Id="H2AVJsPcpjQxWUYaBpYuRF" Ids="BAEJUrHcuLcFcJ5wBGlKKJ,XoUh2Fgp5hrOq72xeF2xT3" />
+        <Link Id="Z0HAsn42rM57FMk55ob9hZ" Ids="xqQRWGKN9jDftiSnxP37Qi,APsoVMgdcjA5uALlZkYmz9" />
+        <Link Id="aakJyFiaptV2TAD9zbYns3" Ids="D6La53bpPuVTqeHbiPVhY7,ra1xVmEFvDns0pRgLvwGjt" />
+      </Patch>
+    </Node>
+  </Patch>
+</Document>
