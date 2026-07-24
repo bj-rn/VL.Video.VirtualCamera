@@ -61,8 +61,8 @@
             </p:NodeReference>
             <p:HelpFocus p:Assembly="VL.Lang" p:Type="VL.Model.HelpPriority">High</p:HelpFocus>
             <Pin Id="m3vJV3I2aIf5YjN8g8n8EN" Name="Video Stream" Kind="InputPin" />
-            <Pin Id="7zgGfwOL7ZQ7CQdfT3Aiw2" Name="Size" Kind="InputPin" />
             <Pin Id="UVYYu8GghQZOvvcENLdFB5" Name="Friendly Name" Kind="InputPin" />
+            <Pin Id="7zgGfwOL7ZQ7CQdfT3Aiw2" Name="Size" Kind="InputPin" />
             <Pin Id="eQWxU0ejxWQ5VBi71G5Rsz" Name="Fps" Kind="InputPin" />
             <Pin Id="XoUh2Fgp5hrOq72xeF2xT3" Name="Enabled" Kind="InputPin" />
             <Pin Id="xqQRWGKN9jDftiSnxP37Qi" Name="Is Running" Kind="OutputPin" />
@@ -112,7 +112,7 @@
             <Pin Id="KiJSa48IIRQO0zGn01ntOi" Name="Input 2" Kind="InputPin" />
             <Pin Id="FGxnHammqJ9MMKyr5lFTRZ" Name="Output" Kind="OutputPin" />
           </Node>
-          <Node Bounds="93,330,125,19" Id="Fy7XG08vexwNuGdCxPJuGT">
+          <Node Bounds="93,330,145,19" Id="Fy7XG08vexwNuGdCxPJuGT">
             <p:NodeReference LastCategoryFullName="Stride.Textures.Source" LastDependency="VL.Stride.TextureFX.vl">
               <Choice Kind="NodeFlag" Name="Node" Fixed="true" />
               <Choice Kind="ProcessNode" Name="Liquish" />
@@ -123,12 +123,17 @@
             <Pin Id="EQDOhL6VtwdQWuajImLkjG" Name="Color B" Kind="InputPin" DefaultValue="0, 1, 0, 1" />
             <Pin Id="FKdH1Y2T6T9MHOPeyG3Fz9" Name="Color C" Kind="InputPin" DefaultValue="1, 0, 1, 1" />
             <Pin Id="RE9sjzQmF53O6TTNWuEU7I" Name="Output Size" Kind="InputPin" />
-            <Pin Id="SWbTAVOwc8KOeaHagmg9tv" Name="Output Format" Kind="InputPin" IsHidden="true" />
-            <Pin Id="VBNA0iyIOvQOqZcAUrHvtj" Name="Render Format" Kind="InputPin" IsHidden="true" />
+            <Pin Id="SWbTAVOwc8KOeaHagmg9tv" Name="Output Format" Kind="InputPin" />
+            <Pin Id="VBNA0iyIOvQOqZcAUrHvtj" Name="Render Format" Kind="InputPin" IsHidden="true" DefaultValue="R8G8B8A8_UNorm_SRgb" />
             <Pin Id="HYqqoRXsRZIQJoeJEkIu1v" Name="Output Texture" Kind="InputPin" IsHidden="true" />
             <Pin Id="Vhpcp4lsyaBNaGf6tBzaGA" Name="Enabled" Kind="InputPin" />
             <Pin Id="KBlO49X3V1IP6DkA7VYuH6" Name="Output" Kind="OutputPin" />
           </Node>
+          <Pad Id="P1sucFpUSn3MxMNHpQC5G6" Comment="Output Format" Bounds="215,310,174,15" ShowValueBox="true" isIOBox="true" Value="R8G8B8A8_UNorm_SRgb">
+            <p:TypeAnnotation LastCategoryFullName="Stride.API.Graphics" LastDependency="VL.Stride.vl">
+              <Choice Kind="TypeFlag" Name="PixelFormat" />
+            </p:TypeAnnotation>
+          </Pad>
         </Canvas>
         <Patch Id="JtBMvqIUtGfJDBD1TsCowx" Name="Create" />
         <Patch Id="ZxB4tHVWCU8T26G9hP5U2F" Name="Update" />
@@ -145,6 +150,7 @@
         <Link Id="OO9tBkBfqiINNahdeQVami" Ids="FGxnHammqJ9MMKyr5lFTRZ,ETZPuqNT3alLwIifwOYC8a" />
         <Link Id="DIjdwLHo0l5LxmyHiC7aeK" Ids="TCP4LRVkXQ9On2eV7PPDiI,RE9sjzQmF53O6TTNWuEU7I" />
         <Link Id="Hy6CbpmMopXL6aT4f5Y7oj" Ids="KBlO49X3V1IP6DkA7VYuH6,35vzxOevsV9lh0eZs80UQa" />
+        <Link Id="V5ah5opoL6ENhvXbEcxs0X" Ids="P1sucFpUSn3MxMNHpQC5G6,SWbTAVOwc8KOeaHagmg9tv" />
       </Patch>
     </Node>
   </Patch>

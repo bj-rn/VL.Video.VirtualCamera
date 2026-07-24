@@ -103,6 +103,13 @@ most common ones:
 - **Camera shows black in the consuming app**: the patch is stopped, Enabled is
   false, or no frames arrive on the Video Stream pin. Also check that the
   upstream ToVideoStream node receives a texture.
+- **"Unsupported pixel format" exception from TextureToVideoStream**: many
+  TextureFX (all sRGB writing sources such as the generators) output a texture
+  with a typeless base format because their hidden Render Format pin defaults
+  to the non sRGB variant of the Output Format. TextureToVideoStream cannot
+  read those. Fix: show the hidden Render Format pin (node inspector) and set
+  it to the same value as Output Format, for example R8G8B8A8_UNorm_SRgb. The
+  help patch does this.
 - **Camera lingers after a vvvv crash**: the camera is created with session
   lifetime. After a crash it may stay listed (serving black) until you log off
   or start and stop the node again.
