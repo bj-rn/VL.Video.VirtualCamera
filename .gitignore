@@ -1,0 +1,76 @@
+# VL
+.vl/
+
+# Build folder: the vvvv-facing assembly and its xml docs are committed,
+# everything else in lib/ is build noise
+lib/*/*.json
+lib/*/*.pdb
+
+# The AOT published media source binary is produced by publish-vcamsource.cmd
+# (or CI) and is not committed
+virtualcam/*.dll
+virtualcam/*.pdb
+virtualcam/*.exp
+virtualcam/*.lib
+
+# User-specific files
+*.rsuser
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+*.userprefs
+
+# Build results
+[Dd]ebug/
+[Dd]ebugPublic/
+[Rr]elease/
+[Rr]eleases/
+x64/
+x86/
+[Aa][Rr][Mm]/
+[Aa][Rr][Mm]64/
+bld/
+[Bb]in/
+[Oo]bj/
+[Ll]og/
+[Ll]ogs/
+
+# Visual Studio cache/options directory
+.vs/
+
+# VSCode
+.vscode/
+
+# MSTest test Results
+[Tt]est[Rr]esult*/
+[Bb]uild[Ll]og.*
+
+# NUnit
+*.VisualState.xml
+TestResult.xml
+nunit-*.xml
+
+# .NET Core
+project.lock.json
+project.fragment.lock.json
+artifacts/
+
+# Files built by Visual Studio
+*.pdb
+*.tmp
+*.tmp_proj
+*_wpftmp.csproj
+*.log
+
+# NuGet Packages
+*.nupkg
+*.snupkg
+**/[Pp]ackages/*
+!**/[Pp]ackages/build/
+*.nuget.props
+*.nuget.targets
+
+# Others
+~$*
+*~
