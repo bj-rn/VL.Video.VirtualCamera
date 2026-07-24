@@ -23,7 +23,7 @@
     <!-- The shared protocol sources are compiled into the test assembly directly.
          A ProjectReference would drag VL runtime assemblies into the test output
          and break VL.TestFramework; linked sources keep the output clean. -->
-    <Compile Include="..\..\src-shared\*.cs" Link="Shared\%(Filename)%(Extension)" />
+    <Compile Include="..\shared\*.cs" Link="Shared\%(Filename)%(Extension)" />
   </ItemGroup>
 
 </Project>

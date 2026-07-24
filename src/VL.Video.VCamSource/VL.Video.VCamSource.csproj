@@ -4,7 +4,7 @@
        service and by every app that uses the camera, therefore it has NO dependency
        on VL or any other library and is published self contained with NativeAOT:
 
-       dotnet publish -c Release -r win-x64  (see publish-vcamsource.cmd)
+       dotnet publish -c Release -r win-x64  (see publish-vcamsource.cmd at the repo root)
 
        A normal dotnet build only compile checks the project, regsvr32 requires the
        AOT published DLL because only that one has the native DllRegisterServer /
@@ -34,7 +34,7 @@
 
   <ItemGroup>
     <!-- Shared frame buffer protocol, also compiled into the vvvv side assembly -->
-    <Compile Include="..\src-shared\*.cs" Link="Shared\%(Filename)%(Extension)" />
+    <Compile Include="..\shared\*.cs" Link="Shared\%(Filename)%(Extension)" />
   </ItemGroup>
 
 </Project>

@@ -9,7 +9,7 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);1591</NoWarn>
     <!-- Build output goes to the package's lib folder where vvvv expects it -->
-    <OutputPath>..\lib\net8.0\</OutputPath>
+    <OutputPath>..\..\lib\net8.0\</OutputPath>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
   </PropertyGroup>
 
@@ -22,7 +22,7 @@
 
   <ItemGroup>
     <!-- Shared frame buffer protocol, also compiled into the media source DLL -->
-    <Compile Include="..\src-shared\*.cs" Link="Shared\%(Filename)%(Extension)" />
+    <Compile Include="..\shared\*.cs" Link="Shared\%(Filename)%(Extension)" />
   </ItemGroup>
 
 </Project>

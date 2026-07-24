@@ -28,12 +28,12 @@ jobs:
     # virtualcam folder contains the registerable binary. windows-latest runners
     # ship the MSVC tools and Windows SDK that NativeAOT linking requires.
     - name: Publish media source (NativeAOT)
-      run: dotnet publish src-vcam\VL.Video.VCamSource.csproj -c Release -o virtualcam --nologo
+      run: dotnet publish src\VL.Video.VCamSource\VL.Video.VCamSource.csproj -c Release -o virtualcam --nologo
 
     - name: Publish VL Nuget
       uses: vvvv/PublishVLNuget@1.0.47
       with:
-        csproj: src\VL.Video.VirtualCamera.csproj
+        csproj: src\VL.Video.VirtualCamera\VL.Video.VirtualCamera.csproj
         nuspec: deployment\VL.Video.VirtualCamera.nuspec
 
         # Fill the Icon file

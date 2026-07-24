@@ -115,20 +115,22 @@ For live tracing of the media source inside the Frame Server see
 The repository follows the layout of other VL packages:
 
 ```
-VL.Video.VirtualCamera.vl   minimal document that references and forwards the assembly
-src/                        the vvvv facing assembly (VirtualCamera node), builds to lib/net8.0
-src-shared/                 ring buffer protocol, compiled into both assemblies and the tests
-src-vcam/                   the media source COM DLL (NativeAOT, no VL dependency)
-virtualcam/                 registration scripts, the published media source DLL lands here
-tests/                      NUnit tests, see Testing
-help/                       help patches
-deployment/                 nuspec for publishing
+VL.Video.VirtualCamera.vl        minimal document that references and forwards the assembly
+src/
+  VL.Video.VirtualCamera.sln     solution with all three projects
+  VL.Video.VirtualCamera/        the vvvv facing assembly (VirtualCamera node), builds to lib/net8.0
+  VL.Video.VCamSource/           the media source COM DLL (NativeAOT, no VL dependency)
+  VL.Video.VirtualCamera.Tests/  NUnit tests, see Testing
+  shared/                        ring buffer protocol, compiled into both assemblies and the tests
+virtualcam/                      registration scripts, the published media source DLL lands here
+help/                            help patches
+deployment/                      nuspec for publishing
 ```
 
-Build the vvvv facing assembly:
+Build everything (both assemblies and the tests):
 
 ```
-dotnet build src\VL.Video.VirtualCamera.csproj
+dotnet build src\VL.Video.VirtualCamera.sln
 ```
 
 Publish the media source DLL (requires the Visual Studio C++ build tools and a
@@ -153,7 +155,7 @@ side of the media source uses .NET 8 source generated COM
 ## Testing
 
 ```
-dotnet test tests\VL.Video.VirtualCamera.Tests
+dotnet test src\VL.Video.VirtualCamera.Tests
 ```
 
 Two groups of tests, both run on Windows 10 or 11 without registering anything:
