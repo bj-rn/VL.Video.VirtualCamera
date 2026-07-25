@@ -79,6 +79,14 @@ namespace VL.Video.VirtualCamera.VCamSource
                     reader.Dispose();
                     return;
                 }
+                // Freshness gate: a dead file must not be held open, that would keep
+                // a mapping alive for a full reopen cycle per probe and block the
+                // writer from recreating the file at a different size
+                if (reader.IsStale(StaleAfter))
+                {
+                    reader.Dispose();
+                    return;
+                }
                 this.reader = reader;
             }
 
@@ -86,11 +94,14 @@ namespace VL.Video.VirtualCamera.VCamSource
             {
                 if (reader.IsStale(StaleAfter))
                 {
-                    if (haveFrame)
-                    {
-                        haveFrame = false;
-                        Array.Clear(staging);
-                    }
+                    // The writer is gone. Release the mapping so it can recreate the
+                    // file (truncation is blocked while any mapping exists), show
+                    // black and probe for a returning writer via the reopen loop
+                    this.reader = null;
+                    reader.Dispose();
+                    lastReopenAttempt = DateTime.UtcNow.Ticks;
+                    haveFrame = false;
+                    Array.Clear(staging);
                     return;
                 }
 
