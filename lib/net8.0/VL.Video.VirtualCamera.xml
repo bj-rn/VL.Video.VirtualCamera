@@ -203,9 +203,17 @@
         </member>
         <member name="M:VL.Video.VirtualCamera.VCamRingBufferWriter.Create(System.Int32,System.Int32,System.Int32,System.Int32,System.String)">
             <summary>
-            Creates the frame buffer file and writes its header. Width and height are
-            clamped to even values (required by NV12 conversion later in the pipeline).
-            Throws IOException when the file is already in use by another writer.
+            Opens or creates the frame buffer file. When a file with a matching header
+            (same size and format) already exists it is reused in place WITHOUT
+            truncation, so readers that still hold a mapping from a previous writer
+            generation stay attached and recover instantly. Only when no reusable file
+            exists is the file recreated, which requires that no process holds a
+            mapping anymore (truncating a user mapped file fails with
+            ERROR_USER_MAPPED_FILE until all readers released it).
+            Width and height are clamped to even values (required by NV12 conversion
+            later in the pipeline). Throws IOException with ERROR_SHARING_VIOLATION
+            when another writer holds the file and with ERROR_USER_MAPPED_FILE when
+            recreation is blocked by reader mappings.
             </summary>
             <param name="width">Camera output width in pixels.</param>
             <param name="height">Camera output height in pixels.</param>
@@ -214,11 +222,35 @@
             <param name="path">Override of the file path, used by tests. Defaults to
             <see cref="P:VL.Video.VirtualCamera.VCamProtocol.FramesFilePath"/>.</param>
         </member>
+        <member name="M:VL.Video.VirtualCamera.VCamRingBufferWriter.TryOpenExisting(System.String,System.Int32,System.Int32,System.Int32,System.Int32,System.Int64)">
+            <summary>
+            Tries to reuse an existing frame buffer file of the exact same format.
+            Returns null when the file is missing or its header does not match, in
+            which case the caller recreates the file. A sharing violation (another
+            live writer) propagates as IOException.
+            </summary>
+        </member>
+        <member name="M:VL.Video.VirtualCamera.VCamRingBufferWriter.HeaderMatches(System.IO.MemoryMappedFiles.MemoryMappedViewAccessor,System.Int32,System.Int32)">
+            <summary>
+            Validates the complete header of an existing file. The length check alone
+            is not sufficient, transposed dimensions produce the same total size.
+            </summary>
+        </member>
         <member name="M:VL.Video.VirtualCamera.VCamRingBufferWriter.TryGrantEveryoneReadAccess(System.IO.FileStream)">
             <summary>
             Grants read access to Everyone so the Frame Server service (Local Service)
             and consuming apps can open the file. Failure is not fatal, the inherited
             ACL of ProgramData usually suffices.
+            </summary>
+        </member>
+        <member name="M:VL.Video.VirtualCamera.VCamRingBufferWriter.ReinitializeHeader">
+            <summary>
+            Takes over an existing file whose header was validated, while readers may
+            still hold live mappings on it. Withdraws the published slot first, then
+            sanitizes slot sequences left odd by a crashed writer by bumping them to
+            even. Sequences are never reset to zero: reproducing a value a concurrent
+            reader already captured would defeat the torn read detection (ABA). The
+            frame counter continues monotonically from the previous generation.
             </summary>
         </member>
         <member name="M:VL.Video.VirtualCamera.VCamRingBufferWriter.BeginWriteSlot">

@@ -34,7 +34,7 @@ namespace VL.Video.VirtualCamera
         public int SlotSizeInBytes { get; }
 
         private VCamRingBufferWriter(MemoryMappedFile file, MemoryMappedViewAccessor accessor,
-            int width, int height, int fpsNumerator, int fpsDenominator)
+            int width, int height, int fpsNumerator, int fpsDenominator, bool reuseExistingFile)
         {
             this.file = file;
             this.accessor = accessor;
@@ -50,13 +50,24 @@ namespace VL.Video.VirtualCamera
             StrideInBytes = width * VCamProtocol.BytesPerPixel;
             SlotSizeInBytes = StrideInBytes * height;
 
-            WriteHeader();
+            if (reuseExistingFile)
+                ReinitializeHeader();
+            else
+                WriteHeader();
         }
 
         /// <summary>
-        /// Creates the frame buffer file and writes its header. Width and height are
-        /// clamped to even values (required by NV12 conversion later in the pipeline).
-        /// Throws IOException when the file is already in use by another writer.
+        /// Opens or creates the frame buffer file. When a file with a matching header
+        /// (same size and format) already exists it is reused in place WITHOUT
+        /// truncation, so readers that still hold a mapping from a previous writer
+        /// generation stay attached and recover instantly. Only when no reusable file
+        /// exists is the file recreated, which requires that no process holds a
+        /// mapping anymore (truncating a user mapped file fails with
+        /// ERROR_USER_MAPPED_FILE until all readers released it).
+        /// Width and height are clamped to even values (required by NV12 conversion
+        /// later in the pipeline). Throws IOException with ERROR_SHARING_VIOLATION
+        /// when another writer holds the file and with ERROR_USER_MAPPED_FILE when
+        /// recreation is blocked by reader mappings.
         /// </summary>
         /// <param name="width">Camera output width in pixels.</param>
         /// <param name="height">Camera output height in pixels.</param>
@@ -82,6 +93,10 @@ namespace VL.Video.VirtualCamera
             var slotSize = width * VCamProtocol.BytesPerPixel * height;
             var totalSize = VCamProtocol.HeaderSize + (long)VCamProtocol.SlotCount * slotSize;
 
+            var writer = TryOpenExisting(path, width, height, fpsNumerator, fpsDenominator, totalSize);
+            if (writer is not null)
+                return writer;
+
             var stream = new FileStream(path, FileMode.Create, FileAccess.ReadWrite, FileShare.Read);
             try
             {
@@ -90,12 +105,91 @@ namespace VL.Video.VirtualCamera
                 var file = MemoryMappedFile.CreateFromFile(stream, mapName: null, capacity: totalSize,
                     MemoryMappedFileAccess.ReadWrite, HandleInheritability.None, leaveOpen: false);
                 var accessor = file.CreateViewAccessor(0, totalSize, MemoryMappedFileAccess.ReadWrite);
-                return new VCamRingBufferWriter(file, accessor, width, height, fpsNumerator, fpsDenominator);
+                return new VCamRingBufferWriter(file, accessor, width, height, fpsNumerator, fpsDenominator,
+                    reuseExistingFile: false);
             }
             catch
             {
                 stream.Dispose();
                 throw;
+            }
+        }
+
+        /// <summary>
+        /// Tries to reuse an existing frame buffer file of the exact same format.
+        /// Returns null when the file is missing or its header does not match, in
+        /// which case the caller recreates the file. A sharing violation (another
+        /// live writer) propagates as IOException.
+        /// </summary>
+        private static VCamRingBufferWriter? TryOpenExisting(string path,
+            int width, int height, int fpsNumerator, int fpsDenominator, long totalSize)
+        {
+            if (!File.Exists(path))
+                return null;
+
+            FileStream stream;
+            try
+            {
+                stream = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
+            }
+            catch (FileNotFoundException)
+            {
+                // The file vanished between the existence check and the open
+                return null;
+            }
+
+            if (stream.Length != totalSize)
+            {
+                stream.Dispose();
+                return null;
+            }
+
+            TryGrantEveryoneReadAccess(stream);
+            var file = MemoryMappedFile.CreateFromFile(stream, mapName: null, capacity: totalSize,
+                MemoryMappedFileAccess.ReadWrite, HandleInheritability.None, leaveOpen: false);
+            MemoryMappedViewAccessor? accessor = null;
+            try
+            {
+                accessor = file.CreateViewAccessor(0, totalSize, MemoryMappedFileAccess.ReadWrite);
+                if (!HeaderMatches(accessor, width, height))
+                {
+                    accessor.Dispose();
+                    file.Dispose();
+                    return null;
+                }
+                return new VCamRingBufferWriter(file, accessor, width, height, fpsNumerator, fpsDenominator,
+                    reuseExistingFile: true);
+            }
+            catch
+            {
+                accessor?.Dispose();
+                file.Dispose();
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Validates the complete header of an existing file. The length check alone
+        /// is not sufficient, transposed dimensions produce the same total size.
+        /// </summary>
+        private static bool HeaderMatches(MemoryMappedViewAccessor accessor, int width, int height)
+        {
+            byte* p = null;
+            accessor.SafeMemoryMappedViewHandle.AcquirePointer(ref p);
+            try
+            {
+                return Volatile.Read(ref *(uint*)(p + VCamProtocol.OffsetMagic)) == VCamProtocol.Magic
+                    && *(uint*)(p + VCamProtocol.OffsetVersion) == VCamProtocol.Version
+                    && *(uint*)(p + VCamProtocol.OffsetPixelFormat) == VCamProtocol.PixelFormatBgra8
+                    && *(int*)(p + VCamProtocol.OffsetWidth) == width
+                    && *(int*)(p + VCamProtocol.OffsetHeight) == height
+                    && *(int*)(p + VCamProtocol.OffsetStrideInBytes) == width * VCamProtocol.BytesPerPixel
+                    && *(int*)(p + VCamProtocol.OffsetSlotCount) == VCamProtocol.SlotCount
+                    && *(int*)(p + VCamProtocol.OffsetSlotSizeInBytes) == width * VCamProtocol.BytesPerPixel * height;
+            }
+            finally
+            {
+                accessor.SafeMemoryMappedViewHandle.ReleasePointer();
             }
         }
 
@@ -140,6 +234,31 @@ namespace VL.Video.VirtualCamera
             // Slot sequences start at zero (fresh file), publish the magic last so a
             // reader that opens a half initialized file rejects it.
             Volatile.Write(ref *(uint*)(p + VCamProtocol.OffsetMagic), VCamProtocol.Magic);
+        }
+
+        /// <summary>
+        /// Takes over an existing file whose header was validated, while readers may
+        /// still hold live mappings on it. Withdraws the published slot first, then
+        /// sanitizes slot sequences left odd by a crashed writer by bumping them to
+        /// even. Sequences are never reset to zero: reproducing a value a concurrent
+        /// reader already captured would defeat the torn read detection (ABA). The
+        /// frame counter continues monotonically from the previous generation.
+        /// </summary>
+        private void ReinitializeHeader()
+        {
+            var p = basePointer;
+            Volatile.Write(ref *(int*)(p + VCamProtocol.OffsetLatestSlot), -1);
+            for (var slot = 0; slot < VCamProtocol.SlotCount; slot++)
+            {
+                ref var sequence = ref *(long*)(p + VCamProtocol.OffsetSlotSequences + slot * sizeof(long));
+                var value = Volatile.Read(ref sequence);
+                if ((value & 1) != 0)
+                    Volatile.Write(ref sequence, value + 1);
+            }
+            *(int*)(p + VCamProtocol.OffsetFpsNumerator) = FpsNumerator;
+            *(int*)(p + VCamProtocol.OffsetFpsDenominator) = FpsDenominator;
+            frameCounter = Volatile.Read(ref *(long*)(p + VCamProtocol.OffsetFrameCounter));
+            Heartbeat();
         }
 
         /// <summary>

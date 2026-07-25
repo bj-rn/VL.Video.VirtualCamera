@@ -81,47 +81,47 @@ namespace VL.Video.VirtualCamera
                 stream = null; // owned by the memory mapped file now
                 accessor = file.CreateViewAccessor(0, length, MemoryMappedFileAccess.Read);
 
+                // Validate under a balanced acquire/release: the constructor takes its
+                // own pointer reference, an unbalanced extra acquisition here would
+                // keep the view mapped after Dispose and block writer recreation
+                bool valid;
+                int width, height, fpsNumerator, fpsDenominator, stride, slotCount, slotSize;
                 byte* pointer = null;
                 accessor.SafeMemoryMappedViewHandle.AcquirePointer(ref pointer);
                 try
                 {
-                    if (Volatile.Read(ref *(uint*)(pointer + VCamProtocol.OffsetMagic)) != VCamProtocol.Magic)
-                        return false;
-                    if (*(uint*)(pointer + VCamProtocol.OffsetVersion) != VCamProtocol.Version)
-                        return false;
-                    if (*(uint*)(pointer + VCamProtocol.OffsetPixelFormat) != VCamProtocol.PixelFormatBgra8)
-                        return false;
+                    width = *(int*)(pointer + VCamProtocol.OffsetWidth);
+                    height = *(int*)(pointer + VCamProtocol.OffsetHeight);
+                    fpsNumerator = *(int*)(pointer + VCamProtocol.OffsetFpsNumerator);
+                    fpsDenominator = *(int*)(pointer + VCamProtocol.OffsetFpsDenominator);
+                    stride = *(int*)(pointer + VCamProtocol.OffsetStrideInBytes);
+                    slotCount = *(int*)(pointer + VCamProtocol.OffsetSlotCount);
+                    slotSize = *(int*)(pointer + VCamProtocol.OffsetSlotSizeInBytes);
 
-                    var width = *(int*)(pointer + VCamProtocol.OffsetWidth);
-                    var height = *(int*)(pointer + VCamProtocol.OffsetHeight);
-                    var fpsNumerator = *(int*)(pointer + VCamProtocol.OffsetFpsNumerator);
-                    var fpsDenominator = *(int*)(pointer + VCamProtocol.OffsetFpsDenominator);
-                    var stride = *(int*)(pointer + VCamProtocol.OffsetStrideInBytes);
-                    var slotCount = *(int*)(pointer + VCamProtocol.OffsetSlotCount);
-                    var slotSize = *(int*)(pointer + VCamProtocol.OffsetSlotSizeInBytes);
-
-                    if (width < 2 || width > VCamProtocol.MaxDimension ||
-                        height < 2 || height > VCamProtocol.MaxDimension ||
-                        fpsNumerator <= 0 || fpsDenominator <= 0 ||
-                        stride != width * VCamProtocol.BytesPerPixel ||
-                        slotCount < 1 || slotCount > VCamProtocol.MaxSlotCount ||
-                        slotSize != stride * height ||
-                        length < VCamProtocol.HeaderSize + (long)slotCount * slotSize)
-                    {
-                        return false;
-                    }
-
-                    reader = new VCamRingBufferReader(file, accessor,
-                        width, height, fpsNumerator, fpsDenominator, stride, slotCount, slotSize);
-                    file = null;
-                    accessor = null;
-                    return true;
+                    valid = Volatile.Read(ref *(uint*)(pointer + VCamProtocol.OffsetMagic)) == VCamProtocol.Magic
+                        && *(uint*)(pointer + VCamProtocol.OffsetVersion) == VCamProtocol.Version
+                        && *(uint*)(pointer + VCamProtocol.OffsetPixelFormat) == VCamProtocol.PixelFormatBgra8
+                        && width >= 2 && width <= VCamProtocol.MaxDimension
+                        && height >= 2 && height <= VCamProtocol.MaxDimension
+                        && fpsNumerator > 0 && fpsDenominator > 0
+                        && stride == width * VCamProtocol.BytesPerPixel
+                        && slotCount >= 1 && slotCount <= VCamProtocol.MaxSlotCount
+                        && slotSize == stride * height
+                        && length >= VCamProtocol.HeaderSize + (long)slotCount * slotSize;
                 }
                 finally
                 {
-                    if (reader is null)
-                        accessor?.SafeMemoryMappedViewHandle.ReleasePointer();
+                    accessor.SafeMemoryMappedViewHandle.ReleasePointer();
                 }
+
+                if (!valid)
+                    return false;
+
+                reader = new VCamRingBufferReader(file, accessor,
+                    width, height, fpsNumerator, fpsDenominator, stride, slotCount, slotSize);
+                file = null;
+                accessor = null;
+                return true;
             }
             catch (Exception)
             {
