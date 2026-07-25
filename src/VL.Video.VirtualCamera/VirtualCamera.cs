@@ -34,6 +34,8 @@ namespace VL.Video.VirtualCamera
         private const string StatusRunning = "Running";
         private const long StartRetryIntervalMilliseconds = 5000;
         private const int E_ACCESSDENIED = unchecked((int)0x80070005);
+        private const int ERROR_SHARING_VIOLATION = unchecked((int)0x80070020);
+        private const int ERROR_USER_MAPPED_FILE = unchecked((int)0x800704C8);
 
         private readonly SerialDisposable videoStreamSubscription = new();
 
@@ -148,7 +150,15 @@ namespace VL.Video.VirtualCamera
                 var (fpsNumerator, fpsDenominator) = ToRational(fps);
                 writer = VCamRingBufferWriter.Create(size.X, size.Y, fpsNumerator, fpsDenominator);
             }
-            catch (IOException)
+            catch (IOException e) when (e.HResult == ERROR_USER_MAPPED_FILE)
+            {
+                // Consumers (frame server, apps) still hold mappings of the previous
+                // buffer; they release once they notice the stale heartbeat, the
+                // regular retry then succeeds
+                statusText = "Waiting for apps to release the previous frame buffer, retrying...";
+                return;
+            }
+            catch (IOException e) when (e.HResult == ERROR_SHARING_VIOLATION)
             {
                 statusText = "Virtual camera frame buffer is in use by another instance.";
                 return;
