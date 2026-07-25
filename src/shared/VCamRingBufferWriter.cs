@@ -9,12 +9,16 @@ using System.Threading;
 namespace VL.Video.VirtualCamera
 {
     /// <summary>
-    /// Writer side of the shared frame buffer, used by the vvvv process. Creates the
-    /// file, writes the header once and then publishes BGRA frames into the slot ring
-    /// using the seqlock protocol described in <see cref="VCamProtocol"/>.
+    /// Writer side of the shared frame buffer, used by the vvvv process. Opens or
+    /// creates the file, initializes the header and then publishes BGRA frames into
+    /// the slot ring using the seqlock protocol described in <see cref="VCamProtocol"/>.
     ///
-    /// The file is opened with FileShare.Read so a second writer (a second vvvv
-    /// instance) fails with an IOException while readers can always attach.
+    /// A file whose header matches the requested format is reused in place without
+    /// truncation, so reader mappings from a previous writer generation survive and
+    /// recover instantly; recreation (format change) requires all readers to have
+    /// released their mappings first. The file is opened with FileShare.Read so a
+    /// second writer (a second vvvv instance) fails with a sharing violation while
+    /// readers can always attach.
     /// </summary>
     internal sealed unsafe class VCamRingBufferWriter : IDisposable
     {

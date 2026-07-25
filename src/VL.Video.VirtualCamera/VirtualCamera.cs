@@ -222,8 +222,9 @@ namespace VL.Video.VirtualCamera
             camera = null;
             mfHandle?.Dispose();
             mfHandle = null;
-            // The frame buffer file stays on disk, the media source detects the
-            // missing heartbeat and falls back to black frames
+            // The frame buffer file stays on disk. The media source detects the
+            // missing heartbeat, releases its mapping, shows black and reattaches
+            // once a writer returns
             writer?.Dispose();
             writer = null;
 
