@@ -82,6 +82,23 @@ namespace VL.Video.VirtualCamera
         /// <summary>Upper bound accepted by the reader, guards against corrupt headers.</summary>
         public const int MaxSlotCount = 16;
 
+        /// <summary>
+        /// Requested sample allocator depth of the camera stream, placed after the
+        /// maximum slot sequence region. Files written before this field existed
+        /// carry a zero here; readers fall back to the default for any value
+        /// outside the valid range, so the protocol version stays unchanged.
+        /// </summary>
+        public const int OffsetAllocatorSampleCount = OffsetSlotSequences + MaxSlotCount * 8;
+
+        /// <summary>Default number of samples the stream's allocator provides.</summary>
+        public const int DefaultAllocatorSampleCount = 4;
+
+        /// <summary>Smallest allowed allocator depth (one in flight, one being filled).</summary>
+        public const int MinAllocatorSampleCount = 2;
+
+        /// <summary>Largest allowed allocator depth.</summary>
+        public const int MaxAllocatorSampleCount = 16;
+
         /// <summary>Upper bound for width and height accepted by the reader.</summary>
         public const int MaxDimension = 16384;
 

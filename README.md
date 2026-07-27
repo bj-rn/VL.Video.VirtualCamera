@@ -57,6 +57,7 @@ is:
 | Friendly Name | String | vvvv Virtual Camera | Name of the camera as shown to consuming apps. |
 | Size | Int2 | 1920, 1080 | Output resolution of the camera. Incoming frames of a different size are scaled and letterboxed with black bars. Applied on camera start. |
 | Fps | Float32 | 60 | Advertised frame rate. Applied on camera start. |
+| Allocator Sample Count (optional) | Int32 | 4 | Depth of the sample allocator the camera stream hands to the Windows camera pipeline. Caps how many frames the pipeline and its consumers can hold or request ahead of playback, trading latency (small values) against robustness for consumers that hold on to samples (larger values). Range 2 to 16. Applied on camera start. |
 | Enabled | Boolean | True | Turns the camera on or off. While off the camera is removed from the system. |
 | Is Running | Boolean | | True while the camera is up and available to other apps. |
 | Status | String | | Human readable state, shows registration and startup errors with instructions. |

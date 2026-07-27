@@ -31,8 +31,6 @@ namespace VL.Video.VirtualCamera.VCamSource
     [GeneratedComClass]
     internal sealed unsafe partial class MediaStream : IMFMediaStream2, IMFAttributes, IKsControl
     {
-        private const uint AllocatorSampleCount = 10;
-
         private readonly object gate = new();
         private readonly AttributeStore attributes = new();
         private readonly MediaSource source;
@@ -186,7 +184,9 @@ namespace VL.Video.VirtualCamera.VCamSource
                 {
                     if (type is not null)
                     {
-                        allocator->InitializeSampleAllocator(AllocatorSampleCount, type);
+                        // The depth caps how far the pipeline can request ahead and
+                        // is configured on the vvvv node via the buffer header
+                        allocator->InitializeSampleAllocator((uint)provider.Config.AllocatorSampleCount, type);
                         var subtypeKey = MF_MT_SUBTYPE;
                         Guid subtype;
                         type->GetGUID(&subtypeKey, &subtype);

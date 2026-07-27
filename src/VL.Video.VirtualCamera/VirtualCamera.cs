@@ -43,6 +43,7 @@ namespace VL.Video.VirtualCamera
         private string friendlyName = VCamProtocol.DefaultFriendlyName;
         private Int2 size = new(VCamProtocol.DefaultWidth, VCamProtocol.DefaultHeight);
         private float fps = VCamProtocol.DefaultFpsNumerator;
+        private int allocatorSampleCount = VCamProtocol.DefaultAllocatorSampleCount;
         private bool enabled;
 
         private VCamRingBufferWriter? writer;
@@ -66,6 +67,18 @@ namespace VL.Video.VirtualCamera
         /// <param name="friendlyName">Name of the camera as shown to consuming apps.</param>
         /// <param name="size">Output resolution of the camera in pixels. Incoming frames of a different size are scaled and letterboxed. Applied on camera start.</param>
         /// <param name="fps">Advertised frame rate of the camera. Applied on camera start.</param>
+        /// <param name="allocatorSampleCount">Depth of the sample allocator the camera stream
+        /// hands to the Windows camera pipeline: the number of reusable video sample buffers
+        /// that exist for this camera. It caps how many frames the pipeline and its consumers
+        /// can hold or request ahead of playback at any moment, so it directly trades latency
+        /// against robustness. Small values (2 to 4) keep the end to end latency low because
+        /// the pipeline cannot buffer more than that many frames ahead; larger values give
+        /// slack for consumers that hold on to samples for longer, for example apps that
+        /// process frames asynchronously. If a consumer shows a low or stuttering frame rate
+        /// while other apps are fine, its requests may be dropped because all samples are in
+        /// flight; raise this value step by step (the ETW trace of the media source logs
+        /// dropped requests). Valid range 2 to 16, default 4. Applied when the camera starts,
+        /// changing it restarts the camera.</param>
         /// <param name="enabled">Turns the virtual camera on or off. While off the camera is removed from the system.</param>
         public void Update(
             out bool isRunning,
@@ -74,18 +87,23 @@ namespace VL.Video.VirtualCamera
             [DefaultValue(VCamProtocol.DefaultFriendlyName)] string friendlyName,
             [DefaultValue(typeof(Int2), "1920, 1080")] Int2 size,
             float fps = 60f,
+            [Pin(Visibility = VL.Model.PinVisibility.Optional)] int allocatorSampleCount = VCamProtocol.DefaultAllocatorSampleCount,
             bool enabled = true)
         {
             if (string.IsNullOrWhiteSpace(friendlyName))
                 friendlyName = VCamProtocol.DefaultFriendlyName;
             size.X = Math.Clamp(size.X & ~1, 2, VCamProtocol.MaxDimension);
             size.Y = Math.Clamp(size.Y & ~1, 2, VCamProtocol.MaxDimension);
+            allocatorSampleCount = Math.Clamp(allocatorSampleCount,
+                VCamProtocol.MinAllocatorSampleCount, VCamProtocol.MaxAllocatorSampleCount);
 
-            if (friendlyName != this.friendlyName || size != this.size || fps != this.fps)
+            if (friendlyName != this.friendlyName || size != this.size || fps != this.fps ||
+                allocatorSampleCount != this.allocatorSampleCount)
             {
                 this.friendlyName = friendlyName;
                 this.size = size;
                 this.fps = fps;
+                this.allocatorSampleCount = allocatorSampleCount;
                 TearDown();
             }
 
@@ -148,7 +166,8 @@ namespace VL.Video.VirtualCamera
                 // The header must be complete before the camera starts, the media
                 // source reads size and frame rate from it on activation
                 var (fpsNumerator, fpsDenominator) = ToRational(fps);
-                writer = VCamRingBufferWriter.Create(size.X, size.Y, fpsNumerator, fpsDenominator);
+                writer = VCamRingBufferWriter.Create(size.X, size.Y, fpsNumerator, fpsDenominator,
+                    allocatorSampleCount: allocatorSampleCount);
             }
             catch (IOException e) when (e.HResult == ERROR_USER_MAPPED_FILE)
             {

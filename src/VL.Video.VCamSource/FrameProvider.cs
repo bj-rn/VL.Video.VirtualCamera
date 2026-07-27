@@ -9,7 +9,8 @@ using static Windows.Win32.PInvoke;
 namespace VL.Video.VirtualCamera.VCamSource
 {
     /// <summary>Camera output format, read from the shared frame buffer header.</summary>
-    internal readonly record struct FrameProviderConfig(int Width, int Height, int FpsNumerator, int FpsDenominator);
+    internal readonly record struct FrameProviderConfig(
+        int Width, int Height, int FpsNumerator, int FpsDenominator, int AllocatorSampleCount);
 
     /// <summary>
     /// Serves pixel data for RequestSample: reads the latest BGRA frame from the
@@ -36,13 +37,15 @@ namespace VL.Video.VirtualCamera.VCamSource
             if (VCamRingBufferReader.TryOpen(out var reader))
             {
                 this.reader = reader;
-                Config = new FrameProviderConfig(reader!.Width, reader.Height, reader.FpsNumerator, reader.FpsDenominator);
+                Config = new FrameProviderConfig(reader!.Width, reader.Height,
+                    reader.FpsNumerator, reader.FpsDenominator, reader.AllocatorSampleCount);
             }
             else
             {
                 Config = new FrameProviderConfig(
                     VCamProtocol.DefaultWidth, VCamProtocol.DefaultHeight,
-                    VCamProtocol.DefaultFpsNumerator, VCamProtocol.DefaultFpsDenominator);
+                    VCamProtocol.DefaultFpsNumerator, VCamProtocol.DefaultFpsDenominator,
+                    VCamProtocol.DefaultAllocatorSampleCount);
             }
             staging = new byte[Config.Width * Config.Height * VCamProtocol.BytesPerPixel];
         }

@@ -54,7 +54,7 @@
             register.cmd script in the virtualcam folder of this package.
             </summary>
         </member>
-        <member name="M:VL.Video.VirtualCamera.VirtualCamera.Update(System.Boolean@,System.String@,VL.Lib.Basics.Video.VideoStream,System.String,Stride.Core.Mathematics.Int2,System.Single,System.Boolean)">
+        <member name="M:VL.Video.VirtualCamera.VirtualCamera.Update(System.Boolean@,System.String@,VL.Lib.Basics.Video.VideoStream,System.String,Stride.Core.Mathematics.Int2,System.Single,System.Int32,System.Boolean)">
             <summary>
             Updates the virtual camera. Changing the friendly name, size or frame rate
             restarts the camera, consuming apps reconnect automatically.
@@ -65,6 +65,18 @@
             <param name="friendlyName">Name of the camera as shown to consuming apps.</param>
             <param name="size">Output resolution of the camera in pixels. Incoming frames of a different size are scaled and letterboxed. Applied on camera start.</param>
             <param name="fps">Advertised frame rate of the camera. Applied on camera start.</param>
+            <param name="allocatorSampleCount">Depth of the sample allocator the camera stream
+            hands to the Windows camera pipeline: the number of reusable video sample buffers
+            that exist for this camera. It caps how many frames the pipeline and its consumers
+            can hold or request ahead of playback at any moment, so it directly trades latency
+            against robustness. Small values (2 to 4) keep the end to end latency low because
+            the pipeline cannot buffer more than that many frames ahead; larger values give
+            slack for consumers that hold on to samples for longer, for example apps that
+            process frames asynchronously. If a consumer shows a low or stuttering frame rate
+            while other apps are fine, its requests may be dropped because all samples are in
+            flight; raise this value step by step (the ETW trace of the media source logs
+            dropped requests). Valid range 2 to 16, default 4. Applied when the camera starts,
+            changing it restarts the camera.</param>
             <param name="enabled">Turns the virtual camera on or off. While off the camera is removed from the system.</param>
         </member>
         <member name="M:VL.Video.VirtualCamera.VirtualCamera.CopyPixels(System.ReadOnlySpan{System.Byte},System.Int32,System.Int32,System.Boolean,System.Int32,System.Int32,System.Span{System.Byte})">
@@ -185,6 +197,23 @@
         <member name="F:VL.Video.VirtualCamera.VCamProtocol.MaxSlotCount">
             <summary>Upper bound accepted by the reader, guards against corrupt headers.</summary>
         </member>
+        <member name="F:VL.Video.VirtualCamera.VCamProtocol.OffsetAllocatorSampleCount">
+            <summary>
+            Requested sample allocator depth of the camera stream, placed after the
+            maximum slot sequence region. Files written before this field existed
+            carry a zero here; readers fall back to the default for any value
+            outside the valid range, so the protocol version stays unchanged.
+            </summary>
+        </member>
+        <member name="F:VL.Video.VirtualCamera.VCamProtocol.DefaultAllocatorSampleCount">
+            <summary>Default number of samples the stream's allocator provides.</summary>
+        </member>
+        <member name="F:VL.Video.VirtualCamera.VCamProtocol.MinAllocatorSampleCount">
+            <summary>Smallest allowed allocator depth (one in flight, one being filled).</summary>
+        </member>
+        <member name="F:VL.Video.VirtualCamera.VCamProtocol.MaxAllocatorSampleCount">
+            <summary>Largest allowed allocator depth.</summary>
+        </member>
         <member name="F:VL.Video.VirtualCamera.VCamProtocol.MaxDimension">
             <summary>Upper bound for width and height accepted by the reader.</summary>
         </member>
@@ -207,6 +236,13 @@
             
              Only BCL types are used and the code is NativeAOT safe.
              </summary>
+        </member>
+        <member name="P:VL.Video.VirtualCamera.VCamRingBufferReader.AllocatorSampleCount">
+            <summary>
+            Requested sample allocator depth of the camera stream. Files written
+            before this field existed carry a zero; any out of range value falls
+            back to the protocol default.
+            </summary>
         </member>
         <member name="M:VL.Video.VirtualCamera.VCamRingBufferReader.TryOpen(VL.Video.VirtualCamera.VCamRingBufferReader@,System.String)">
             <summary>
@@ -249,7 +285,7 @@
              readers can always attach.
              </summary>
         </member>
-        <member name="M:VL.Video.VirtualCamera.VCamRingBufferWriter.Create(System.Int32,System.Int32,System.Int32,System.Int32,System.String)">
+        <member name="M:VL.Video.VirtualCamera.VCamRingBufferWriter.Create(System.Int32,System.Int32,System.Int32,System.Int32,System.String,System.Int32)">
             <summary>
             Opens or creates the frame buffer file. When a file with a matching header
             (same size and format) already exists it is reused in place WITHOUT
@@ -269,8 +305,10 @@
             <param name="fpsDenominator">Frame rate denominator.</param>
             <param name="path">Override of the file path, used by tests. Defaults to
             <see cref="P:VL.Video.VirtualCamera.VCamProtocol.FramesFilePath"/>.</param>
+            <param name="allocatorSampleCount">Requested sample allocator depth of the
+            camera stream, clamped to the protocol range.</param>
         </member>
-        <member name="M:VL.Video.VirtualCamera.VCamRingBufferWriter.TryOpenExisting(System.String,System.Int32,System.Int32,System.Int32,System.Int32,System.Int64)">
+        <member name="M:VL.Video.VirtualCamera.VCamRingBufferWriter.TryOpenExisting(System.String,System.Int32,System.Int32,System.Int32,System.Int32,System.Int32,System.Int64)">
             <summary>
             Tries to reuse an existing frame buffer file of the exact same format.
             Returns null when the file is missing or its header does not match, in

@@ -29,9 +29,16 @@ namespace VL.Video.VirtualCamera
         public int SlotCount { get; }
         public int SlotSizeInBytes { get; }
 
+        /// <summary>
+        /// Requested sample allocator depth of the camera stream. Files written
+        /// before this field existed carry a zero; any out of range value falls
+        /// back to the protocol default.
+        /// </summary>
+        public int AllocatorSampleCount { get; }
+
         private VCamRingBufferReader(MemoryMappedFile file, MemoryMappedViewAccessor accessor,
             int width, int height, int fpsNumerator, int fpsDenominator,
-            int strideInBytes, int slotCount, int slotSizeInBytes)
+            int strideInBytes, int slotCount, int slotSizeInBytes, int allocatorSampleCount)
         {
             this.file = file;
             this.accessor = accessor;
@@ -47,6 +54,7 @@ namespace VL.Video.VirtualCamera
             StrideInBytes = strideInBytes;
             SlotCount = slotCount;
             SlotSizeInBytes = slotSizeInBytes;
+            AllocatorSampleCount = allocatorSampleCount;
         }
 
         /// <summary>
@@ -85,7 +93,7 @@ namespace VL.Video.VirtualCamera
                 // own pointer reference, an unbalanced extra acquisition here would
                 // keep the view mapped after Dispose and block writer recreation
                 bool valid;
-                int width, height, fpsNumerator, fpsDenominator, stride, slotCount, slotSize;
+                int width, height, fpsNumerator, fpsDenominator, stride, slotCount, slotSize, allocatorSampleCount;
                 byte* pointer = null;
                 accessor.SafeMemoryMappedViewHandle.AcquirePointer(ref pointer);
                 try
@@ -97,6 +105,13 @@ namespace VL.Video.VirtualCamera
                     stride = *(int*)(pointer + VCamProtocol.OffsetStrideInBytes);
                     slotCount = *(int*)(pointer + VCamProtocol.OffsetSlotCount);
                     slotSize = *(int*)(pointer + VCamProtocol.OffsetSlotSizeInBytes);
+                    allocatorSampleCount = *(int*)(pointer + VCamProtocol.OffsetAllocatorSampleCount);
+                    if (allocatorSampleCount < VCamProtocol.MinAllocatorSampleCount ||
+                        allocatorSampleCount > VCamProtocol.MaxAllocatorSampleCount)
+                    {
+                        // Zero from files written before this field existed, or junk
+                        allocatorSampleCount = VCamProtocol.DefaultAllocatorSampleCount;
+                    }
 
                     valid = Volatile.Read(ref *(uint*)(pointer + VCamProtocol.OffsetMagic)) == VCamProtocol.Magic
                         && *(uint*)(pointer + VCamProtocol.OffsetVersion) == VCamProtocol.Version
@@ -118,7 +133,7 @@ namespace VL.Video.VirtualCamera
                     return false;
 
                 reader = new VCamRingBufferReader(file, accessor,
-                    width, height, fpsNumerator, fpsDenominator, stride, slotCount, slotSize);
+                    width, height, fpsNumerator, fpsDenominator, stride, slotCount, slotSize, allocatorSampleCount);
                 file = null;
                 accessor = null;
                 return true;

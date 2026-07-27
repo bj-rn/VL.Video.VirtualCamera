@@ -36,9 +36,11 @@ namespace VL.Video.VirtualCamera
         public int FpsDenominator { get; }
         public int StrideInBytes { get; }
         public int SlotSizeInBytes { get; }
+        public int AllocatorSampleCount { get; }
 
         private VCamRingBufferWriter(MemoryMappedFile file, MemoryMappedViewAccessor accessor,
-            int width, int height, int fpsNumerator, int fpsDenominator, bool reuseExistingFile)
+            int width, int height, int fpsNumerator, int fpsDenominator, int allocatorSampleCount,
+            bool reuseExistingFile)
         {
             this.file = file;
             this.accessor = accessor;
@@ -53,6 +55,7 @@ namespace VL.Video.VirtualCamera
             FpsDenominator = fpsDenominator;
             StrideInBytes = width * VCamProtocol.BytesPerPixel;
             SlotSizeInBytes = StrideInBytes * height;
+            AllocatorSampleCount = allocatorSampleCount;
 
             if (reuseExistingFile)
                 ReinitializeHeader();
@@ -79,8 +82,11 @@ namespace VL.Video.VirtualCamera
         /// <param name="fpsDenominator">Frame rate denominator.</param>
         /// <param name="path">Override of the file path, used by tests. Defaults to
         /// <see cref="VCamProtocol.FramesFilePath"/>.</param>
+        /// <param name="allocatorSampleCount">Requested sample allocator depth of the
+        /// camera stream, clamped to the protocol range.</param>
         public static VCamRingBufferWriter Create(int width, int height,
-            int fpsNumerator, int fpsDenominator, string? path = null)
+            int fpsNumerator, int fpsDenominator, string? path = null,
+            int allocatorSampleCount = VCamProtocol.DefaultAllocatorSampleCount)
         {
             width = Math.Clamp(width & ~1, 2, VCamProtocol.MaxDimension);
             height = Math.Clamp(height & ~1, 2, VCamProtocol.MaxDimension);
@@ -88,6 +94,8 @@ namespace VL.Video.VirtualCamera
                 fpsNumerator = VCamProtocol.DefaultFpsNumerator;
             if (fpsDenominator <= 0)
                 fpsDenominator = VCamProtocol.DefaultFpsDenominator;
+            allocatorSampleCount = Math.Clamp(allocatorSampleCount,
+                VCamProtocol.MinAllocatorSampleCount, VCamProtocol.MaxAllocatorSampleCount);
 
             path ??= VCamProtocol.FramesFilePath;
             var directory = Path.GetDirectoryName(path);
@@ -97,7 +105,8 @@ namespace VL.Video.VirtualCamera
             var slotSize = width * VCamProtocol.BytesPerPixel * height;
             var totalSize = VCamProtocol.HeaderSize + (long)VCamProtocol.SlotCount * slotSize;
 
-            var writer = TryOpenExisting(path, width, height, fpsNumerator, fpsDenominator, totalSize);
+            var writer = TryOpenExisting(path, width, height, fpsNumerator, fpsDenominator,
+                allocatorSampleCount, totalSize);
             if (writer is not null)
                 return writer;
 
@@ -110,7 +119,7 @@ namespace VL.Video.VirtualCamera
                     MemoryMappedFileAccess.ReadWrite, HandleInheritability.None, leaveOpen: false);
                 var accessor = file.CreateViewAccessor(0, totalSize, MemoryMappedFileAccess.ReadWrite);
                 return new VCamRingBufferWriter(file, accessor, width, height, fpsNumerator, fpsDenominator,
-                    reuseExistingFile: false);
+                    allocatorSampleCount, reuseExistingFile: false);
             }
             catch
             {
@@ -126,7 +135,8 @@ namespace VL.Video.VirtualCamera
         /// live writer) propagates as IOException.
         /// </summary>
         private static VCamRingBufferWriter? TryOpenExisting(string path,
-            int width, int height, int fpsNumerator, int fpsDenominator, long totalSize)
+            int width, int height, int fpsNumerator, int fpsDenominator,
+            int allocatorSampleCount, long totalSize)
         {
             if (!File.Exists(path))
                 return null;
@@ -162,7 +172,7 @@ namespace VL.Video.VirtualCamera
                     return null;
                 }
                 return new VCamRingBufferWriter(file, accessor, width, height, fpsNumerator, fpsDenominator,
-                    reuseExistingFile: true);
+                    allocatorSampleCount, reuseExistingFile: true);
             }
             catch
             {
@@ -232,6 +242,7 @@ namespace VL.Video.VirtualCamera
             *(int*)(p + VCamProtocol.OffsetStrideInBytes) = StrideInBytes;
             *(int*)(p + VCamProtocol.OffsetSlotCount) = VCamProtocol.SlotCount;
             *(int*)(p + VCamProtocol.OffsetSlotSizeInBytes) = SlotSizeInBytes;
+            *(int*)(p + VCamProtocol.OffsetAllocatorSampleCount) = AllocatorSampleCount;
             Volatile.Write(ref *(long*)(p + VCamProtocol.OffsetWriterHeartbeatTicks), DateTime.UtcNow.Ticks);
             Volatile.Write(ref *(int*)(p + VCamProtocol.OffsetLatestSlot), -1);
             Volatile.Write(ref *(long*)(p + VCamProtocol.OffsetFrameCounter), 0);
@@ -261,6 +272,7 @@ namespace VL.Video.VirtualCamera
             }
             *(int*)(p + VCamProtocol.OffsetFpsNumerator) = FpsNumerator;
             *(int*)(p + VCamProtocol.OffsetFpsDenominator) = FpsDenominator;
+            *(int*)(p + VCamProtocol.OffsetAllocatorSampleCount) = AllocatorSampleCount;
             frameCounter = Volatile.Read(ref *(long*)(p + VCamProtocol.OffsetFrameCounter));
             Heartbeat();
         }

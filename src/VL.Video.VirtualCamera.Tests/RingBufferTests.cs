@@ -225,6 +225,58 @@ public class RingBufferTests
     }
 
     [Test]
+    public void AllocatorSampleCount_RoundTrips()
+    {
+        using var writer = VCamRingBufferWriter.Create(16, 16, 60, 1, _path, allocatorSampleCount: 7);
+        Assert.That(writer.AllocatorSampleCount, Is.EqualTo(7));
+
+        Assert.That(VCamRingBufferReader.TryOpen(out var reader, _path), Is.True);
+        using (reader)
+        {
+            Assert.That(reader!.AllocatorSampleCount, Is.EqualTo(7));
+        }
+    }
+
+    [Test]
+    public void AllocatorSampleCount_OutOfRange_IsClampedByWriter()
+    {
+        using var writer = VCamRingBufferWriter.Create(16, 16, 60, 1, _path, allocatorSampleCount: 99);
+        Assert.That(writer.AllocatorSampleCount, Is.EqualTo(VCamProtocol.MaxAllocatorSampleCount));
+    }
+
+    [Test]
+    public void AllocatorSampleCount_ZeroInOldFiles_FallsBackToDefault()
+    {
+        // Simulate a file written before the field existed: valid header, zeroed field
+        using (VCamRingBufferWriter.Create(16, 16, 60, 1, _path)) { }
+        using (var stream = new FileStream(_path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
+        {
+            stream.Position = VCamProtocol.OffsetAllocatorSampleCount;
+            stream.Write(new byte[4]);
+        }
+
+        Assert.That(VCamRingBufferReader.TryOpen(out var reader, _path), Is.True);
+        using (reader)
+        {
+            Assert.That(reader!.AllocatorSampleCount, Is.EqualTo(VCamProtocol.DefaultAllocatorSampleCount));
+        }
+    }
+
+    [Test]
+    public void Reuse_UpdatesAllocatorSampleCount()
+    {
+        using (VCamRingBufferWriter.Create(16, 16, 60, 1, _path, allocatorSampleCount: 4)) { }
+        using var writer = VCamRingBufferWriter.Create(16, 16, 60, 1, _path, allocatorSampleCount: 8);
+        Assert.That(writer.AllocatorSampleCount, Is.EqualTo(8));
+
+        Assert.That(VCamRingBufferReader.TryOpen(out var reader, _path), Is.True);
+        using (reader)
+        {
+            Assert.That(reader!.AllocatorSampleCount, Is.EqualTo(8));
+        }
+    }
+
+    [Test]
     public void Reuse_UpdatesFps()
     {
         using (VCamRingBufferWriter.Create(16, 16, 30, 1, _path)) { }
