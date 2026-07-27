@@ -26,6 +26,7 @@ namespace VL.Video.VirtualCamera.VCamSource
         private VCamRingBufferReader? reader;
         private bool haveFrame;
         private long lastReopenAttempt;
+        private long sampleCount;
         private IMFTransform* converter;
         private IMFSample* converterInputSample;
         private IMFMediaBuffer* converterInputBuffer;
@@ -52,11 +53,68 @@ namespace VL.Video.VirtualCamera.VCamSource
         /// <summary>Fills the allocator provided sample with the current frame.</summary>
         public void FillSample(IMFSample* sample, Guid subtype)
         {
-            UpdateStaging();
-            if (subtype == MFVideoFormat_NV12)
-                FillNv12(sample);
-            else
-                FillRgb32(sample);
+            try
+            {
+                UpdateStaging();
+                if (sampleCount == 0 || sampleCount % 300 == 0)
+                    TraceSample(sample, subtype);
+                if (subtype == MFVideoFormat_NV12)
+                    FillNv12(sample);
+                else
+                    FillRgb32(sample);
+                sampleCount++;
+            }
+            catch (Exception e)
+            {
+                EventTrace.Error($"sample:{sampleCount} subtype:{subtype:B} hr:0x{e.HResult:X8} {e}");
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// One line of runtime evidence per 300 samples (5 seconds at 60 fps):
+        /// negotiated subtype, buffer kind, pitch and lengths. The buffer kind tells
+        /// whether the host's allocator hands out plain memory, 2D or DXGI backed
+        /// samples, which decides how fills must behave in that consumer.
+        /// </summary>
+        private void TraceSample(IMFSample* sample, Guid subtype)
+        {
+            IMFMediaBuffer* buffer = null;
+            sample->GetBufferByIndex(0, &buffer);
+            try
+            {
+                var kind = "plain";
+                var pitch = 0;
+                var iid2D = new Guid("33AE5EA6-4316-436F-8DDD-D73D22F829EC"); // IID_IMF2DBuffer2
+                if (Marshal.QueryInterface((nint)buffer, in iid2D, out var buffer2DPointer) == HR.S_OK)
+                {
+                    kind = "2d";
+                    var buffer2D = (IMF2DBuffer2*)buffer2DPointer;
+                    try
+                    {
+                        byte* scanline0 = null;
+                        buffer2D->Lock2D(&scanline0, &pitch);
+                        buffer2D->Unlock2D();
+                    }
+                    catch { }
+                    buffer2D->Release();
+                }
+                var iidDxgi = new Guid("E7174CFA-1C9E-48B1-8866-626226BFC258"); // IID_IMFDXGIBuffer
+                if (Marshal.QueryInterface((nint)buffer, in iidDxgi, out var dxgiPointer) == HR.S_OK)
+                {
+                    kind += "+dxgi";
+                    ((IUnknown*)dxgiPointer)->Release();
+                }
+
+                uint maxLength = 0, currentLength = 0;
+                buffer->GetMaxLength(&maxLength);
+                buffer->GetCurrentLength(&currentLength);
+                EventTrace.Info($"sample:{sampleCount} subtype:{subtype:B} buffer:{kind} pitch:{pitch} max:{maxLength} cur:{currentLength} haveFrame:{haveFrame}");
+            }
+            finally
+            {
+                buffer->Release();
+            }
         }
 
         private void UpdateStaging()
@@ -208,12 +266,28 @@ namespace VL.Video.VirtualCamera.VCamSource
             converterInputSample->SetSampleTime(0);
             converterInputSample->SetSampleDuration(1);
 
-            converter->ProcessInput(0, converterInputSample, 0);
+            try
+            {
+                converter->ProcessInput(0, converterInputSample, 0);
+            }
+            catch (Exception e)
+            {
+                EventTrace.Error($"ProcessInput hr:0x{e.HResult:X8}");
+                throw;
+            }
 
             var output = default(MFT_OUTPUT_DATA_BUFFER);
             output.pSample = sample;
             uint status = 0;
-            converter->ProcessOutput(0, 1, &output, &status);
+            try
+            {
+                converter->ProcessOutput(0, 1, &output, &status);
+            }
+            catch (Exception e)
+            {
+                EventTrace.Error($"ProcessOutput hr:0x{e.HResult:X8} status:0x{output.dwStatus:X8}");
+                throw;
+            }
         }
 
         private void EnsureConverter()
@@ -261,10 +335,18 @@ namespace VL.Video.VirtualCamera.VCamSource
                     type->SetUINT32(&strideKey, (uint)(Config.Width * VCamProtocol.BytesPerPixel));
                 }
 
-                if (input)
-                    converter->SetInputType(0, type, 0);
-                else
-                    converter->SetOutputType(0, type, 0);
+                try
+                {
+                    if (input)
+                        converter->SetInputType(0, type, 0);
+                    else
+                        converter->SetOutputType(0, type, 0);
+                }
+                catch (Exception e)
+                {
+                    EventTrace.Error($"Set{(input ? "Input" : "Output")}Type hr:0x{e.HResult:X8}");
+                    throw;
+                }
             }
             finally
             {
