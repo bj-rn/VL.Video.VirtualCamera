@@ -26,6 +26,8 @@
     <Compile Include="..\shared\*.cs" Link="Shared\%(Filename)%(Extension)" />
     <!-- VL free logic of the node assembly under test, linked for the same reason -->
     <Compile Include="..\VL.Video.VirtualCamera\StartRetryTimer.cs" Link="Shared\StartRetryTimer.cs" />
+    <!-- BCL only pacing logic of the media source -->
+    <Compile Include="..\VL.Video.VCamSource\SamplePacer.cs" Link="Shared\SamplePacer.cs" />
   </ItemGroup>
 
 </Project>
