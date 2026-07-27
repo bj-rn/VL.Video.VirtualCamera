@@ -18,7 +18,15 @@ namespace VL.Video.VirtualCamera.VCamSource
     /// <summary>
     /// The single video stream of the media source. Advertises RGB32 and NV12 media
     /// types sized from the shared frame buffer header and serves samples from the
-    /// FrameProvider when the pipeline calls RequestSample.
+    /// FrameProvider.
+    ///
+    /// Delivery is asynchronous and paced: RequestSample only queues the request
+    /// token (the pipeline may keep several outstanding), a dedicated delivery
+    /// thread completes one request per frame interval on the SamplePacer's grid
+    /// using a high resolution waitable timer. The stream is the pacing element of
+    /// the live pipeline; completing requests immediately would let consumers
+    /// present repeated frames at whatever burst cadence they request, which shows
+    /// as choppy playback and request ahead latency.
     /// </summary>
     [GeneratedComClass]
     internal sealed unsafe partial class MediaStream : IMFMediaStream2, IMFAttributes, IKsControl
@@ -29,6 +37,14 @@ namespace VL.Video.VirtualCamera.VCamSource
         private readonly AttributeStore attributes = new();
         private readonly MediaSource source;
         private readonly FrameProvider provider;
+        private readonly Queue<nint> pendingTokens = new();
+        private readonly AutoResetEvent workAvailable = new(false);
+        private readonly ManualResetEvent shutdownRequested = new(false);
+        private readonly Microsoft.Win32.SafeHandles.SafeFileHandle timerHandle;
+        private readonly WaitHandle timerWaitHandle;
+        private readonly CadenceStats cadenceStats = new();
+        private readonly Thread? deliveryThread;
+        private SamplePacer pacer;
         private IMFMediaEventQueue* queue;
         private IMFStreamDescriptor* descriptor;
         private IMFVideoSampleAllocatorEx* allocator;
@@ -39,6 +55,13 @@ namespace VL.Video.VirtualCamera.VCamSource
         public uint Identifier { get; }
         public IMFStreamDescriptor* Descriptor => descriptor;
         public MF_STREAM_STATE State => state;
+
+        /// <summary>Wraps the waitable timer handle so WaitHandle.WaitAny can use it.</summary>
+        private sealed class TimerWaitHandle : WaitHandle
+        {
+            public TimerWaitHandle(SafeHandle handle)
+                => SafeWaitHandle = new Microsoft.Win32.SafeHandles.SafeWaitHandle(handle.DangerousGetHandle(), ownsHandle: false);
+        }
 
         public MediaStream(MediaSource source, uint index)
         {
@@ -51,6 +74,14 @@ namespace VL.Video.VirtualCamera.VCamSource
                 var config = provider.Config;
                 EventTrace.Info($"config:{config.Width}x{config.Height}@{config.FpsNumerator}/{config.FpsDenominator}");
                 sampleDuration = 10_000_000L * config.FpsDenominator / config.FpsNumerator;
+                pacer = new SamplePacer(config.FpsNumerator, config.FpsDenominator);
+
+                timerHandle = CreateWaitableTimerEx(null, (string?)null!,
+                    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, (uint)Windows.Win32.System.Threading.SYNCHRONIZATION_ACCESS_RIGHTS.TIMER_ALL_ACCESS);
+                if (timerHandle.IsInvalid)
+                    timerHandle = CreateWaitableTimerEx(null, (string?)null!,
+                        0, (uint)Windows.Win32.System.Threading.SYNCHRONIZATION_ACCESS_RIGHTS.TIMER_ALL_ACCESS);
+                timerWaitHandle = new TimerWaitHandle(timerHandle);
 
                 attributes.SetGUID(MF_DEVICESTREAM_STREAM_CATEGORY, WellKnownGuids.PINNAME_VIDEO_CAPTURE);
                 attributes.SetUINT32(MF_DEVICESTREAM_STREAM_ID, index);
@@ -87,6 +118,13 @@ namespace VL.Video.VirtualCamera.VCamSource
                     mediaTypes[0]->Release();
                     mediaTypes[1]->Release();
                 }
+
+                deliveryThread = new Thread(DeliveryLoop)
+                {
+                    IsBackground = true,
+                    Name = "VCam sample delivery",
+                };
+                deliveryThread.Start();
             }
             catch (Exception e)
             {
@@ -153,9 +191,30 @@ namespace VL.Video.VirtualCamera.VCamSource
                         Guid subtype;
                         type->GetGUID(&subtypeKey, &subtype);
                         format = subtype;
-                        EventTrace.Info($"format:{format:B}");
+
+                        // The pacer follows the negotiated frame rate; the ring
+                        // config stays the fallback when the type carries none
+                        try
+                        {
+                            var rateKey = MF_MT_FRAME_RATE;
+                            ulong rate = 0;
+                            type->GetUINT64(&rateKey, &rate);
+                            var numerator = (int)(rate >> 32);
+                            var denominator = (int)(rate & 0xFFFFFFFF);
+                            if (numerator > 0 && denominator > 0)
+                            {
+                                pacer = new SamplePacer(numerator, denominator);
+                                sampleDuration = 10_000_000L * denominator / numerator;
+                            }
+                        }
+                        catch (Exception)
+                        {
+                            // Keep the config based pacer
+                        }
+                        EventTrace.Info($"format:{format:B} duration:{sampleDuration}");
                     }
 
+                    pacer.Reset();
                     var empty = Guid.Empty;
                     queue->QueueEventParamVar((uint)MF_EVENT_TYPE.MEStreamStarted, &empty, new HRESULT(HR.S_OK), null);
                     state = MF_STREAM_STATE.MF_STREAM_STATE_RUNNING;
@@ -180,6 +239,10 @@ namespace VL.Video.VirtualCamera.VCamSource
                     return HR.MF_E_SHUTDOWN;
                 try
                 {
+                    // Pending requests are dropped by releasing their tokens without
+                    // an event, the documented way to not fulfill a request
+                    DrainPendingTokens();
+                    pacer.Reset();
                     allocator->UninitializeSampleAllocator();
                     var empty = Guid.Empty;
                     queue->QueueEventParamVar((uint)MF_EVENT_TYPE.MEStreamStopped, &empty, new HRESULT(HR.S_OK), null);
@@ -192,6 +255,18 @@ namespace VL.Video.VirtualCamera.VCamSource
                     return e.HResult;
                 }
             }
+        }
+
+        private void DrainPendingTokens()
+        {
+            while (pendingTokens.Count > 0)
+                ReleaseToken(pendingTokens.Dequeue());
+        }
+
+        private static void ReleaseToken(nint token)
+        {
+            if (token != 0)
+                Marshal.Release(token);
         }
 
         public int SetAllocator(nint allocatorPointer)
@@ -217,31 +292,146 @@ namespace VL.Video.VirtualCamera.VCamSource
 
         public void Shutdown()
         {
+            // Capture and null the COM pointers under the gate, then stop the
+            // delivery thread OUTSIDE the gate (joining under it would deadlock
+            // against a delivery in progress), then release
+            IMFMediaEventQueue* queue;
+            IMFStreamDescriptor* descriptor;
+            IMFVideoSampleAllocatorEx* allocator;
             lock (gate)
             {
+                queue = this.queue;
+                this.queue = null;
+                descriptor = this.descriptor;
+                this.descriptor = null;
+                allocator = this.allocator;
+                this.allocator = null;
+                DrainPendingTokens();
+            }
+
+            shutdownRequested.Set();
+            if (deliveryThread is not null && deliveryThread.IsAlive &&
+                !deliveryThread.Join(TimeSpan.FromSeconds(2)))
+            {
+                EventTrace.Error("delivery thread join timed out");
+            }
+
+            if (queue is not null)
+            {
+                try { queue->Shutdown(); } catch { }
+                queue->Release();
+            }
+            if (descriptor is not null)
+                descriptor->Release();
+            if (allocator is not null)
+                allocator->Release();
+
+            provider.Dispose();
+        }
+
+        /// <summary>
+        /// Delivery thread: sleeps until a request is pending AND the next frame is
+        /// due on the pacer's grid, then completes exactly one request. Wakes
+        /// immediately on shutdown.
+        /// </summary>
+        private void DeliveryLoop()
+        {
+            var idleHandles = new WaitHandle[] { shutdownRequested, workAvailable };
+            var timerHandles = new WaitHandle[] { shutdownRequested, timerWaitHandle };
+            while (true)
+            {
+                bool pending;
+                lock (gate)
+                    pending = pendingTokens.Count > 0;
+
+                if (!pending)
+                {
+                    if (WaitHandle.WaitAny(idleHandles) == 0)
+                        return;
+                    continue;
+                }
+
+                var now = MFGetSystemTime();
+                var wait = pacer.GetWaitTicks(now);
+                if (wait > 0)
+                {
+                    cadenceStats.OnWait(wait);
+                    var relativeDue = -wait;
+                    SetWaitableTimer(timerHandle, in relativeDue, 0, null, null, false);
+                    if (WaitHandle.WaitAny(timerHandles) == 0)
+                        return;
+                    continue; // re-evaluate state and remaining wait
+                }
+
+                DeliverPendingSample(now);
+            }
+        }
+
+        private void DeliverPendingSample(long now)
+        {
+            lock (gate)
+            {
+                if (pendingTokens.Count == 0)
+                    return;
+
                 var queue = this.queue;
-                if (queue is not null)
-                {
-                    this.queue = null;
-                    try { queue->Shutdown(); } catch { }
-                    queue->Release();
-                }
-
-                var descriptor = this.descriptor;
-                if (descriptor is not null)
-                {
-                    this.descriptor = null;
-                    descriptor->Release();
-                }
-
                 var allocator = this.allocator;
-                if (allocator is not null)
+                if (queue is null || allocator is null || state != MF_STREAM_STATE.MF_STREAM_STATE_RUNNING)
                 {
-                    this.allocator = null;
-                    allocator->Release();
+                    // Stopped or shutting down under our feet: drop the request
+                    ReleaseToken(pendingTokens.Dequeue());
+                    return;
                 }
 
-                provider.Dispose();
+                var token = pendingTokens.Dequeue();
+                IMFSample* sample = null;
+                try
+                {
+                    try
+                    {
+                        allocator->AllocateSample(&sample);
+                    }
+                    catch (Exception e)
+                    {
+                        // All samples are in flight (consumer holds them): drop the
+                        // request, the pipeline will ask again
+                        EventTrace.Error($"AllocateSample hr:0x{e.HResult:X8}, dropping request");
+                        return;
+                    }
+
+                    var (timestamp, discontinuity) = pacer.Complete(now);
+                    if (discontinuity)
+                        cadenceStats.OnReanchor();
+
+                    sample->SetSampleTime(timestamp);
+                    sample->SetSampleDuration(sampleDuration);
+                    provider.FillSample(sample, format);
+
+                    if (token != 0)
+                    {
+                        var tokenKey = MFSampleExtension_Token;
+                        sample->SetUnknown(&tokenKey, (Windows.Win32.System.Com.IUnknown*)token);
+                    }
+                    if (discontinuity)
+                    {
+                        var discontinuityKey = MFSampleExtension_Discontinuity;
+                        sample->SetUINT32(&discontinuityKey, 1);
+                    }
+
+                    var empty = Guid.Empty;
+                    queue->QueueEventParamUnk((uint)MF_EVENT_TYPE.MEMediaSample, &empty,
+                        new HRESULT(HR.S_OK), (Windows.Win32.System.Com.IUnknown*)sample);
+                }
+                catch (Exception e)
+                {
+                    EventTrace.Error($"deliver hr:0x{e.HResult:X8} {e.Message}");
+                }
+                finally
+                {
+                    if (sample is not null)
+                        sample->Release();
+                    ReleaseToken(token);
+                }
             }
         }
 
@@ -354,46 +544,25 @@ namespace VL.Video.VirtualCamera.VCamSource
 
         public int RequestSample(nint token)
         {
-            try
+            // Async completion per the RequestSample contract: keep the token in a
+            // FIFO (AddRef while queued) and let the delivery thread complete it
+            // when the next frame is due. When stopped the documented return code
+            // is MF_E_MEDIA_SOURCE_WRONGSTATE; anything else the pipeline treats
+            // as a fatal error.
+            lock (gate)
             {
-                lock (gate)
-                {
-                    var queue = this.queue;
-                    var allocator = this.allocator;
-                    if (queue is null || allocator is null)
-                        return HR.MF_E_SHUTDOWN;
+                if (queue is null)
+                    return HR.MF_E_SHUTDOWN;
+                if (state != MF_STREAM_STATE.MF_STREAM_STATE_RUNNING || allocator is null)
+                    return HR.MF_E_MEDIA_SOURCE_WRONGSTATE;
 
-                    IMFSample* sample = null;
-                    allocator->AllocateSample(&sample);
-                    try
-                    {
-                        sample->SetSampleTime(MFGetSystemTime());
-                        sample->SetSampleDuration(sampleDuration);
-
-                        provider.FillSample(sample, format);
-
-                        if (token != 0)
-                        {
-                            var tokenKey = MFSampleExtension_Token;
-                            sample->SetUnknown(&tokenKey, (Windows.Win32.System.Com.IUnknown*)token);
-                        }
-
-                        var empty = Guid.Empty;
-                        queue->QueueEventParamUnk((uint)MF_EVENT_TYPE.MEMediaSample, &empty,
-                            new HRESULT(HR.S_OK), (Windows.Win32.System.Com.IUnknown*)sample);
-                    }
-                    finally
-                    {
-                        sample->Release();
-                    }
-                    return HR.S_OK;
-                }
+                if (token != 0)
+                    Marshal.AddRef(token);
+                pendingTokens.Enqueue(token);
+                cadenceStats.OnRequest(MFGetSystemTime());
             }
-            catch (Exception e)
-            {
-                EventTrace.Error(e.ToString());
-                return e.HResult;
-            }
+            workAvailable.Set();
+            return HR.S_OK;
         }
 
         #endregion

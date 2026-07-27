@@ -43,6 +43,11 @@ PROPVARIANT
 KSIDENTIFIER
 GetModuleHandleEx
 GetModuleFileName
+CreateWaitableTimerEx
+SetWaitableTimer
+CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+SYNCHRONIZATION_ACCESS_RIGHTS
+MFSampleExtension_Discontinuity
 EventRegister
 EventUnregister
 EventWriteString

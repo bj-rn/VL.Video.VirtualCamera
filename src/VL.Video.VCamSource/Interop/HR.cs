@@ -19,6 +19,7 @@ namespace VL.Video.VirtualCamera.VCamSource.Interop
 
         public static readonly int MF_E_SHUTDOWN = Windows.Win32.Foundation.HRESULT.MF_E_SHUTDOWN.Value;
         public static readonly int MF_E_INVALID_STATE_TRANSITION = Windows.Win32.Foundation.HRESULT.MF_E_INVALID_STATE_TRANSITION.Value;
+        public static readonly int MF_E_MEDIA_SOURCE_WRONGSTATE = Windows.Win32.Foundation.HRESULT.MF_E_MEDIA_SOURCE_WRONGSTATE.Value;
     }
 }
 #nullable restore
