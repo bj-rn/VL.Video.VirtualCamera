@@ -212,6 +212,11 @@ namespace VL.Video.VirtualCamera.VCamSource
                         {
                             buffer2D->Unlock2D();
                         }
+                        // The current length is a separate property from the 2D
+                        // contiguous length and must be set after writing, consumers
+                        // reading via GetCurrentLength or ConvertToContiguousBuffer
+                        // see an empty sample otherwise
+                        buffer->SetCurrentLength((uint)staging.Length);
                         return;
                     }
                     finally
