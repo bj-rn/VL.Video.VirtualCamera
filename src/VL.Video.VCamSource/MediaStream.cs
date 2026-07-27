@@ -67,7 +67,7 @@ namespace VL.Video.VirtualCamera.VCamSource
             {
                 this.source = source;
                 Identifier = index;
-                provider = new FrameProvider();
+                provider = new FrameProvider { CadenceStats = cadenceStats };
 
                 var config = provider.Config;
                 EventTrace.Info($"config:{config.Width}x{config.Height}@{config.FpsNumerator}/{config.FpsDenominator}");

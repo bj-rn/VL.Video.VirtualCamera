@@ -28,9 +28,15 @@ namespace VL.Video.VirtualCamera.VCamSource
         private bool haveFrame;
         private long lastReopenAttempt;
         private long sampleCount;
+        private long lastRingFrameCounter;
+        private long distinctFrames;
+        private long repeatedFrames;
         private bool disposed;
 
         public FrameProviderConfig Config { get; }
+
+        /// <summary>Request cadence evidence supplied by the stream, appended to the trace.</summary>
+        public CadenceStats? CadenceStats { get; set; }
 
         public FrameProvider()
         {
@@ -109,7 +115,10 @@ namespace VL.Video.VirtualCamera.VCamSource
                 uint maxLength = 0, currentLength = 0;
                 buffer->GetMaxLength(&maxLength);
                 buffer->GetCurrentLength(&currentLength);
-                EventTrace.Info($"sample:{sampleCount} subtype:{subtype:B} buffer:{kind} pitch:{pitch} max:{maxLength} cur:{currentLength} haveFrame:{haveFrame}");
+                var cadence = CadenceStats?.ConsumeReport();
+                EventTrace.Info($"sample:{sampleCount} subtype:{subtype:B} buffer:{kind} pitch:{pitch} max:{maxLength} cur:{currentLength} haveFrame:{haveFrame} distinct:{distinctFrames} repeats:{repeatedFrames} {cadence}");
+                distinctFrames = 0;
+                repeatedFrames = 0;
             }
             finally
             {
@@ -163,8 +172,23 @@ namespace VL.Video.VirtualCamera.VCamSource
                     return;
                 }
 
-                if (reader.TryReadLatest(staging, out _))
+                if (reader.TryReadLatest(staging, out var frameCounter))
+                {
                     haveFrame = true;
+                    if (frameCounter != lastRingFrameCounter)
+                    {
+                        lastRingFrameCounter = frameCounter;
+                        distinctFrames++;
+                    }
+                    else
+                    {
+                        repeatedFrames++;
+                    }
+                }
+                else
+                {
+                    repeatedFrames++;
+                }
             }
             catch (Exception e)
             {

@@ -89,6 +89,57 @@ the Frame Server or consuming apps. NV12 output is produced in BT.601 limited
 range, the interpretation every consumer applies to NV12 without explicit range
 metadata and what hardware webcams deliver.
 
+## Frame timing and the clock beat
+
+The camera delivers samples paced to its advertised frame rate: a delivery
+thread inside the media source completes one request per frame interval on a
+fixed schedule with evenly spaced timestamps. This makes playback smooth in
+consumers, but one subtle timing artifact remains and is worth understanding.
+
+**Two independent clocks.** vvvv's mainloop writes a frame into the shared
+buffer roughly every interval, timed by its own clock. The camera's delivery
+thread hands out a sample every interval, timed by the Windows performance
+counter. Both nominally run at the same rate, for example 60 Hz, but no two
+clocks are exactly equal: crystal tolerance, scheduler jitter and mainloop
+load make one always run a few parts per million faster than the other.
+
+**The mechanism.** The phase between "vvvv publishes" and "camera delivers"
+therefore drifts continuously. Most delivery ticks find exactly one new frame
+in the buffer. Periodically the drift crosses a boundary: a delivery tick
+lands just before the next vvvv frame arrives and the previous frame is
+served again (a repeat); moments later two vvvv frames arrive within one
+delivery interval and the buffer only keeps the latest, so one is never shown
+(a skip). The net effect is one repeated plus one skipped frame per beat
+period of the two clocks.
+
+**How often.** The beat frequency is the difference of the two rates. Clocks
+differing by 0.1 percent produce one repeat and skip pair about every 1.7
+seconds at 60 fps; clocks differing by 10 parts per million about every 28
+minutes. It is the same phenomenon as two car turn signals slowly drifting in
+and out of sync.
+
+**Why this is inherent and usually imperceptible.** Consumers resample to
+their own clocks at the far end anyway: OBS composites at its canvas rate,
+displays refresh on their own clock. A beat of this kind reappears at the
+consumer boundary no matter how perfectly the camera delivers, which is why
+every unsynchronized camera pipeline, including physical webcams, shows the
+same artifact and why it is rarely visible in practice.
+
+**Measuring it.** The media source's ETW trace (see virtualcam/README.md)
+logs one line per 300 samples including `distinct` and `repeats` counters:
+distinct counts samples that carried a new vvvv frame, repeats counts samples
+that re-served the previous one. In steady 60 to 60 operation expect distinct
+near 300 with a small number of repeats matching the beat frequency.
+
+**The theoretical full fix and why it is not implemented.** Delivery could be
+slaved to vvvv's clock by signaling every published frame across the process
+boundary. That would reintroduce cross process synchronization objects the
+shared buffer protocol deliberately avoids (they raised the access control
+questions the file based design solved), would still need fallback pacing for
+a stalled writer, and the beat would reappear at the consumer boundary
+regardless. The paced schedule with the buffer as a mailbox is the better
+trade off.
+
 ## Troubleshooting
 
 All startup problems surface on the node's Status pin with instructions. The
