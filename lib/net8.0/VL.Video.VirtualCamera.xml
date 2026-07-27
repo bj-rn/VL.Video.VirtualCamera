@@ -80,6 +80,50 @@
             HKLM, returns false when the CLSID is not registered.
             </summary>
         </member>
+        <member name="T:VL.Video.VirtualCamera.VCamColorConvert">
+             <summary>
+             Converts top down BGRA frames to NV12 (Y plane followed by an interleaved
+             UV plane at half vertical resolution) using Microsoft's documented integer
+             approximation of BT.601.
+            
+             The output uses the limited (studio) range: Y in 16..235, U and V in
+             16..240. This is deliberate: NV12 without explicit range metadata is
+             interpreted as limited range by every consumer, it is what hardware webcams
+             and the CColorConvertDMO this class replaces produce, and full range output
+             would render with crushed blacks and clipped whites unless
+             MF_MT_VIDEO_NOMINAL_RANGE is both set and honored, which is inconsistent
+             across the Frame Server transcode paths and the DirectShow bridge. Flagged
+             full range output could become an opt-in follow-up.
+            
+             The Y plane uses an SSE2/SSSE3 accelerated path when available (win-x64,
+             effectively always) with a scalar fallback producing bit identical results;
+             chroma runs scalar on a quarter of the pixels. 4K frames convert in a few
+             milliseconds, comfortably inside a 60 fps budget.
+             </summary>
+        </member>
+        <member name="M:VL.Video.VirtualCamera.VCamColorConvert.ConvertBgraToNv12(System.ReadOnlySpan{System.Byte},System.Int32,System.Int32,System.Span{System.Byte},System.Int32,System.Span{System.Byte},System.Int32)">
+            <summary>
+            Converts a tightly packed BGRA frame into pitched NV12 planes.
+            </summary>
+            <param name="bgra">Source pixels, 4 bytes per pixel (B G R A), rows of
+            exactly width pixels, top down.</param>
+            <param name="width">Frame width, positive and even.</param>
+            <param name="height">Frame height, positive and even.</param>
+            <param name="yPlane">Destination luma plane, height rows of yPitch bytes.</param>
+            <param name="yPitch">Luma row pitch in bytes, at least width.</param>
+            <param name="uvPlane">Destination interleaved chroma plane, height / 2
+            rows of uvPitch bytes (U at even offsets, V at odd offsets).</param>
+            <param name="uvPitch">Chroma row pitch in bytes, at least width.</param>
+        </member>
+        <member name="M:VL.Video.VirtualCamera.VCamColorConvert.ConvertBgraToNv12(System.ReadOnlySpan{System.Byte},System.Int32,System.Int32,System.Span{System.Byte})">
+            <summary>
+            Converts into a tightly packed NV12 buffer (pitch equals width):
+            width * height luma bytes followed by width * height / 2 chroma bytes.
+            </summary>
+        </member>
+        <member name="M:VL.Video.VirtualCamera.VCamColorConvert.ConvertReference(System.ReadOnlySpan{System.Byte},System.Int32,System.Int32,System.Span{System.Byte},System.Int32,System.Span{System.Byte},System.Int32)">
+            <summary>Scalar reference implementation, kept for verification.</summary>
+        </member>
         <member name="T:VL.Video.VirtualCamera.VCamProtocol">
              <summary>
              Constants and the on disk layout of the shared frame buffer file used to move
