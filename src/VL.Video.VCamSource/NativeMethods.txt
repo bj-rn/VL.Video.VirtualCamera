@@ -3,10 +3,7 @@ MFCreateEventQueue
 MFCreateMediaType
 MFCreateStreamDescriptor
 MFCreatePresentationDescriptor
-MFCreateSample
-MFCreateMemoryBuffer
 MFGetSystemTime
-CoCreateInstance
 
 IMFAttributes
 IMFActivate
@@ -25,7 +22,6 @@ IMFVideoSampleAllocatorEx
 IMFSample
 IMFMediaBuffer
 IMF2DBuffer2
-IMFTransform
 IMFSampleAllocatorControl
 IMFGetService
 IKsControl
@@ -40,9 +36,7 @@ MFMEDIASOURCE_CHARACTERISTICS
 MF_STREAM_STATE
 MFSampleAllocatorUsage
 MFVideoInterlaceMode
-MFT_OUTPUT_DATA_BUFFER
 MF2DBuffer_LockFlags
-CLSCTX
 MF_EVENT_TYPE
 PINNAME_VIDEO_CAPTURE
 PROPVARIANT

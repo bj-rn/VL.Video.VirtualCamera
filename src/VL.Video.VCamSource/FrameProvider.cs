@@ -14,8 +14,8 @@ namespace VL.Video.VirtualCamera.VCamSource
     /// <summary>
     /// Serves pixel data for RequestSample: reads the latest BGRA frame from the
     /// shared ring buffer, falls back to black when the vvvv process is gone and
-    /// converts to NV12 via the color converter DSP when that subtype was
-    /// negotiated.
+    /// converts to NV12 in process (see <see cref="VCamColorConvert"/>) when that
+    /// subtype was negotiated.
     /// </summary>
     internal sealed unsafe class FrameProvider : IDisposable
     {
@@ -27,9 +27,6 @@ namespace VL.Video.VirtualCamera.VCamSource
         private bool haveFrame;
         private long lastReopenAttempt;
         private long sampleCount;
-        private IMFTransform* converter;
-        private IMFSample* converterInputSample;
-        private IMFMediaBuffer* converterInputBuffer;
         private bool disposed;
 
         public FrameProviderConfig Config { get; }
@@ -250,112 +247,71 @@ namespace VL.Video.VirtualCamera.VCamSource
 
         private void FillNv12(IMFSample* sample)
         {
-            EnsureConverter();
+            var width = Config.Width;
+            var height = Config.Height;
+            var frameLength = width * height * 3 / 2;
 
-            // Copy the BGRA frame into the converter input sample
-            byte* data = null;
-            uint maxLength = 0, currentLength = 0;
-            converterInputBuffer->Lock(&data, &maxLength, &currentLength);
-            try
-            {
-                fixed (byte* source = staging)
-                {
-                    Buffer.MemoryCopy(source, data, maxLength, staging.Length);
-                }
-                converterInputBuffer->SetCurrentLength((uint)staging.Length);
-            }
-            finally
-            {
-                converterInputBuffer->Unlock();
-            }
-            converterInputSample->SetSampleTime(0);
-            converterInputSample->SetSampleDuration(1);
-
-            try
-            {
-                converter->ProcessInput(0, converterInputSample, 0);
-            }
-            catch (Exception e)
-            {
-                EventTrace.Error($"ProcessInput hr:0x{e.HResult:X8}");
-                throw;
-            }
-
-            var output = default(MFT_OUTPUT_DATA_BUFFER);
-            output.pSample = sample;
-            uint status = 0;
-            try
-            {
-                converter->ProcessOutput(0, 1, &output, &status);
-            }
-            catch (Exception e)
-            {
-                EventTrace.Error($"ProcessOutput hr:0x{e.HResult:X8} status:0x{output.dwStatus:X8}");
-                throw;
-            }
-        }
-
-        private void EnsureConverter()
-        {
-            if (converter is not null)
-                return;
-
-            var clsid = WellKnownGuids.CLSID_CColorConvertDMO;
-            var iid = WellKnownGuids.IID_IMFTransform;
-            void* transformPointer = null;
-            CoCreateInstance(&clsid, null, CLSCTX.CLSCTX_INPROC_SERVER, &iid, &transformPointer).ThrowOnFailure();
-            converter = (IMFTransform*)transformPointer;
-
-            SetConverterType(input: true);
-            SetConverterType(input: false);
-
-            // Reusable input sample wrapping a memory buffer of one BGRA frame
             IMFMediaBuffer* buffer = null;
-            MFCreateMemoryBuffer((uint)staging.Length, &buffer).ThrowOnFailure();
-            converterInputBuffer = buffer;
-            IMFSample* inputSample = null;
-            MFCreateSample(&inputSample).ThrowOnFailure();
-            converterInputSample = inputSample;
-            inputSample->AddBuffer(buffer);
-        }
-
-        private void SetConverterType(bool input)
-        {
-            IMFMediaType* type = null;
-            MFCreateMediaType(&type).ThrowOnFailure();
+            sample->GetBufferByIndex(0, &buffer);
             try
             {
-                var majorKey = MF_MT_MAJOR_TYPE;
-                var majorValue = MFMediaType_Video;
-                type->SetGUID(&majorKey, &majorValue);
-                var subtypeKey = MF_MT_SUBTYPE;
-                var subtypeValue = input ? MFVideoFormat_RGB32 : MFVideoFormat_NV12;
-                type->SetGUID(&subtypeKey, &subtypeValue);
-                var sizeKey = MF_MT_FRAME_SIZE;
-                type->SetUINT64(&sizeKey, ((ulong)(uint)Config.Width << 32) | (uint)Config.Height);
-                if (input)
+                // Prefer the 2D buffer interface, it reports the real pitch. For
+                // NV12 the Y rows start at scanline0 and the interleaved UV plane
+                // follows at scanline0 + pitch * height with the same pitch
+                var iid2D = new Guid("33AE5EA6-4316-436F-8DDD-D73D22F829EC"); // IID_IMF2DBuffer2
+                if (Marshal.QueryInterface((nint)buffer, in iid2D, out var buffer2DPointer) == HR.S_OK)
                 {
-                    // Positive stride marks the RGB32 input as top down
-                    var strideKey = MF_MT_DEFAULT_STRIDE;
-                    type->SetUINT32(&strideKey, (uint)(Config.Width * VCamProtocol.BytesPerPixel));
+                    var buffer2D = (IMF2DBuffer2*)buffer2DPointer;
+                    try
+                    {
+                        byte* scanline0 = null;
+                        int pitch = 0;
+                        byte* bufferStart = null;
+                        uint bufferLength = 0;
+                        buffer2D->Lock2DSize(MF2DBuffer_LockFlags.MF2DBuffer_LockFlags_Write,
+                            &scanline0, &pitch, &bufferStart, &bufferLength);
+                        try
+                        {
+                            if (pitch < width)
+                                throw new InvalidOperationException($"NV12 pitch {pitch} is smaller than the width {width}.");
+                            if (bufferLength < (long)pitch * height * 3 / 2)
+                                throw new InvalidOperationException($"NV12 buffer length {bufferLength} is too small for pitch {pitch}.");
+
+                            var yPlane = new Span<byte>(scanline0, pitch * height);
+                            var uvPlane = new Span<byte>(scanline0 + (long)pitch * height, pitch * height / 2);
+                            VCamColorConvert.ConvertBgraToNv12(staging, width, height, yPlane, pitch, uvPlane, pitch);
+                        }
+                        finally
+                        {
+                            buffer2D->Unlock2D();
+                        }
+                        buffer->SetCurrentLength((uint)frameLength);
+                        return;
+                    }
+                    finally
+                    {
+                        buffer2D->Release();
+                    }
                 }
 
+                byte* data = null;
+                uint maxLength = 0, currentLength = 0;
+                buffer->Lock(&data, &maxLength, &currentLength);
                 try
                 {
-                    if (input)
-                        converter->SetInputType(0, type, 0);
-                    else
-                        converter->SetOutputType(0, type, 0);
+                    if (maxLength < frameLength)
+                        throw new InvalidOperationException($"NV12 buffer max length {maxLength} is too small for {width}x{height}.");
+                    VCamColorConvert.ConvertBgraToNv12(staging, width, height, new Span<byte>(data, frameLength));
                 }
-                catch (Exception e)
+                finally
                 {
-                    EventTrace.Error($"Set{(input ? "Input" : "Output")}Type hr:0x{e.HResult:X8}");
-                    throw;
+                    buffer->Unlock();
                 }
+                buffer->SetCurrentLength((uint)frameLength);
             }
             finally
             {
-                type->Release();
+                buffer->Release();
             }
         }
 
@@ -367,21 +323,6 @@ namespace VL.Video.VirtualCamera.VCamSource
 
             reader?.Dispose();
             reader = null;
-
-            var inputSample = converterInputSample;
-            converterInputSample = null;
-            if (inputSample is not null)
-                inputSample->Release();
-
-            var inputBuffer = converterInputBuffer;
-            converterInputBuffer = null;
-            if (inputBuffer is not null)
-                inputBuffer->Release();
-
-            var converter = this.converter;
-            this.converter = null;
-            if (converter is not null)
-                converter->Release();
         }
     }
 }

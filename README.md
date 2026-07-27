@@ -84,7 +84,9 @@ torn reads without any cross process locks. A writer heartbeat tells the media
 source when the vvvv process is gone, in which case it serves black frames
 until the producer returns. The media source is published with NativeAOT, so it
 is a single self contained native DLL that does not load the .NET runtime into
-the Frame Server or consuming apps.
+the Frame Server or consuming apps. NV12 output is produced in BT.601 limited
+range, the interpretation every consumer applies to NV12 without explicit range
+metadata and what hardware webcams deliver.
 
 ## Troubleshooting
 
