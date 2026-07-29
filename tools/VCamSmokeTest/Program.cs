@@ -2,7 +2,17 @@
 // Windows Frame Server would, without registration or a virtual camera:
 // LoadLibrary -> DllGetClassObject -> IClassFactory.CreateInstance(IMFActivate)
 // -> IMFActivate.ActivateObject(IMFMediaSourceEx) -> a few source calls.
+//
+// Two modes for the frame section (protocol version 2):
+// - Default: the source tries to create the Global section during activation,
+//   which an unprivileged process is denied; activation must stay clean and the
+//   source simply stays detached (it would keep retrying the open).
+// - VCAM_SECTION_LOCAL=1: the section moves to the session local namespace, so
+//   THIS process is allowed to create it. The test then plays the vvvv node:
+//   config file before activation, attach to the section the source created,
+//   publish a frame and read it back through a consumer mapping.
 using System.Runtime.InteropServices;
+using VL.Video.VirtualCamera;
 
 internal static unsafe class Program
 {
@@ -30,6 +40,27 @@ internal static unsafe class Program
     {
         const uint MF_VERSION = 0x00020070;
         Check(MFStartup(MF_VERSION, 0), "MFStartup");
+
+        // In local section mode play the vvvv node first: the media source only
+        // wants the section when a live writer configuration exists at activation
+        var localSectionMode = Environment.GetEnvironmentVariable(
+            VCamProtocol.LocalSectionEnvironmentVariable) == "1";
+        VCamRingBufferWriter? writer = null;
+        if (localSectionMode)
+        {
+            try
+            {
+                writer = VCamRingBufferWriter.Create(
+                    VCamProtocol.DefaultWidth, VCamProtocol.DefaultHeight,
+                    VCamProtocol.DefaultFpsNumerator, VCamProtocol.DefaultFpsDenominator);
+            }
+            catch (IOException e)
+            {
+                Console.WriteLine($"cannot create the configuration file (0x{e.HResult:X8}), is a virtual camera running?");
+                return 1;
+            }
+            Console.WriteLine($"local section mode, expecting section: {writer.SectionName}");
+        }
 
         // Default expects to be run from the repo root:
         //   dotnet run --project tools\VCamSmokeTest -c Release
@@ -80,6 +111,10 @@ internal static unsafe class Program
         Check(((delegate* unmanaged<nint, uint*, int>)(*(nint**)presentationDescriptor)[33])(presentationDescriptor, &streamCount), "GetStreamDescriptorCount");
         Console.WriteLine($"  streams: {streamCount} (expect 1)");
 
+        // The section was created while the source activated; round trip a frame
+        if (localSectionMode && !VerifyLocalSection(writer!))
+            return 1;
+
         // IMFMediaSource: Start 9, Stop 10, Pause 11, Shutdown 12
         var pauseResult = ((delegate* unmanaged<nint, int>)(*(nint**)source)[11])(source);
         Console.WriteLine($"MediaSource.Pause: 0x{pauseResult:X8} (expect 0xC00D3E82 = MF_E_INVALID_STATE_TRANSITION)");
@@ -89,8 +124,41 @@ internal static unsafe class Program
         Release(source);
         Release(activate);
         Release(factory);
+        writer?.Dispose();
 
         Console.WriteLine("SMOKE TEST PASSED");
         return 0;
+    }
+
+    /// <summary>
+    /// Plays the vvvv node against the section the media source created during
+    /// activation: attach as the writer, publish one frame and read it back
+    /// through a separate consumer mapping.
+    /// </summary>
+    private static bool VerifyLocalSection(VCamRingBufferWriter writer)
+    {
+        var attached = writer.TryAttachSection();
+        Console.WriteLine($"writer.TryAttachSection: {(attached ? "ok" : "FAILED (source did not create the section)")}");
+        if (!attached)
+            return false;
+
+        writer.BeginWriteSlot().Fill(0x5A);
+        writer.EndWriteSlot();
+
+        using var consumer = VCamFrameSection.TryOpen(writer.SectionName,
+            writer.Width, writer.Height, writable: false);
+        if (consumer is null)
+        {
+            Console.WriteLine("consumer open of the section FAILED");
+            return false;
+        }
+        var frame = new byte[consumer.SlotSizeInBytes];
+        if (!consumer.TryReadLatest(frame, out var frameCounter) || frame[0] != 0x5A)
+        {
+            Console.WriteLine("consumer read of the published frame FAILED");
+            return false;
+        }
+        Console.WriteLine($"section round trip: ok (frame {frameCounter}, generation {consumer.WriterGeneration})");
+        return true;
     }
 }
