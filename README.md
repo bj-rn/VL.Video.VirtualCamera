@@ -61,6 +61,7 @@ is:
 | Enabled | Boolean | True | Turns the camera on or off. While off the camera is removed from the system. |
 | Is Running | Boolean | | True while the camera is up and available to other apps. |
 | Status | String | | Human readable state, shows registration and startup errors with instructions. |
+| Diagnostics | String (optional) | | Producer side counters, refreshed once per second: frames in/written/dropped per second, handoff block time (high values slow the render loop), buffer write duration (high values point at memory or disk pressure) and contiguous vs copied source frames. |
 
 Changing Size, Fps or Friendly Name restarts the camera; consuming apps
 reconnect automatically. Supported input pixel formats are the 8 bit BGRA and

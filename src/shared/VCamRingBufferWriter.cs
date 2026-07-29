@@ -114,6 +114,7 @@ namespace VL.Video.VirtualCamera
             try
             {
                 TryGrantEveryoneReadAccess(stream);
+                TryMarkTemporary(path);
                 stream.SetLength(totalSize);
                 var file = MemoryMappedFile.CreateFromFile(stream, mapName: null, capacity: totalSize,
                     MemoryMappedFileAccess.ReadWrite, HandleInheritability.None, leaveOpen: false);
@@ -159,6 +160,7 @@ namespace VL.Video.VirtualCamera
             }
 
             TryGrantEveryoneReadAccess(stream);
+            TryMarkTemporary(path);
             var file = MemoryMappedFile.CreateFromFile(stream, mapName: null, capacity: totalSize,
                 MemoryMappedFileAccess.ReadWrite, HandleInheritability.None, leaveOpen: false);
             MemoryMappedViewAccessor? accessor = null;
@@ -204,6 +206,27 @@ namespace VL.Video.VirtualCamera
             finally
             {
                 accessor.SafeMemoryMappedViewHandle.ReleasePointer();
+            }
+        }
+
+        /// <summary>
+        /// Marks the frame file temporary. The temporary attribute tells the system
+        /// to avoid writing the data to disk while memory suffices, which matters
+        /// because the ring dirties hundreds of megabytes of mapped pages per second
+        /// at high resolutions and disk writeback can throttle the writing thread.
+        /// How far the hint reaches into the mapped page writer is not clearly
+        /// documented, so the actual effect is verified empirically with Resource
+        /// Monitor (disk writes to this file). Best effort only.
+        /// </summary>
+        private static void TryMarkTemporary(string path)
+        {
+            try
+            {
+                File.SetAttributes(path, File.GetAttributes(path) | FileAttributes.Temporary);
+            }
+            catch (Exception)
+            {
+                // Best effort only
             }
         }
 

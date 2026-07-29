@@ -369,6 +369,17 @@
             is not sufficient, transposed dimensions produce the same total size.
             </summary>
         </member>
+        <member name="M:VL.Video.VirtualCamera.VCamRingBufferWriter.TryMarkTemporary(System.String)">
+            <summary>
+            Marks the frame file temporary. The temporary attribute tells the system
+            to avoid writing the data to disk while memory suffices, which matters
+            because the ring dirties hundreds of megabytes of mapped pages per second
+            at high resolutions and disk writeback can throttle the writing thread.
+            How far the hint reaches into the mapped page writer is not clearly
+            documented, so the actual effect is verified empirically with Resource
+            Monitor (disk writes to this file). Best effort only.
+            </summary>
+        </member>
         <member name="M:VL.Video.VirtualCamera.VCamRingBufferWriter.TryGrantEveryoneReadAccess(System.IO.FileStream)">
             <summary>
             Grants read access to Everyone so the Frame Server service (Local Service)
