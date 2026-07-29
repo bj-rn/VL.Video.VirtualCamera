@@ -390,11 +390,9 @@
         <member name="M:VL.Video.VirtualCamera.VCamRingBufferWriter.ReinitializeHeader">
             <summary>
             Takes over an existing file whose header was validated, while readers may
-            still hold live mappings on it. Withdraws the published slot first, then
-            sanitizes slot sequences left odd by a crashed writer by bumping them to
-            even. Sequences are never reset to zero: reproducing a value a concurrent
-            reader already captured would defeat the torn read detection (ABA). The
-            frame counter continues monotonically from the previous generation.
+            still hold live mappings on it. The slot ring is sanitized for the new
+            writer generation (see <see cref="M:VL.Video.VirtualCamera.VCamSlotRing.SanitizeForNewWriter"/>)
+            and the frame counter continues monotonically from the previous one.
             </summary>
         </member>
         <member name="M:VL.Video.VirtualCamera.VCamRingBufferWriter.BeginWriteSlot">
@@ -417,6 +415,78 @@
             frame while the vvvv process is alive and only falls back to black once the
             writer is gone.
             </summary>
+        </member>
+        <member name="T:VL.Video.VirtualCamera.VCamSlotRing">
+             <summary>
+             The seqlock slot ring at the core of the shared frame buffer protocol,
+             independent of where the memory lives. Operates directly on a mapped base
+             pointer with the layout described by the offsets passed to the constructor,
+             so the same code drives the ring no matter which mapping backs it.
+            
+             Per slot a sequence number (one long) tracks writes: odd while the slot is
+             being written, even once its content is complete. Readers copy a slot and
+             re-check the sequence to detect torn reads. The latest slot index and the
+             monotonic frame counter are published with volatile stores so readers in
+             other processes observe them in order. Only BCL types, NativeAOT safe.
+             </summary>
+        </member>
+        <member name="M:VL.Video.VirtualCamera.VCamSlotRing.#ctor(System.Byte*,System.Int32,System.Int32,System.Int32,System.Int32,System.Int32,System.Int32)">
+            <param name="basePointer">Base pointer of the mapping holding the ring.</param>
+            <param name="latestSlotOffset">Offset of the latest slot index (int).</param>
+            <param name="frameCounterOffset">Offset of the frame counter (long).</param>
+            <param name="slotSequencesOffset">Offset of the slot sequence array (one long per slot).</param>
+            <param name="slotsOffset">Offset of the first frame slot.</param>
+            <param name="slotCount">Number of frame slots.</param>
+            <param name="slotSizeInBytes">Size of one frame slot in bytes.</param>
+        </member>
+        <member name="M:VL.Video.VirtualCamera.VCamSlotRing.Initialize">
+            <summary>
+            Initializes a fresh ring: no slot published, frame counter zero. Slot
+            sequences are expected to be zero already (freshly created memory).
+            </summary>
+        </member>
+        <member name="M:VL.Video.VirtualCamera.VCamSlotRing.SanitizeForNewWriter">
+            <summary>
+            Takes over a ring that readers may still be observing, left behind by a
+            previous writer generation. Withdraws the published slot first, then
+            sanitizes slot sequences left odd by a crashed writer by bumping them to
+            even. Sequences are never reset to zero: reproducing a value a concurrent
+            reader already captured would defeat the torn read detection (ABA).
+            Returns the frame counter, which continues monotonically from the
+            previous generation.
+            </summary>
+        </member>
+        <member name="M:VL.Video.VirtualCamera.VCamSlotRing.BeginWrite(System.Int32,System.Int32@)">
+            <summary>
+            Starts writing a frame. Picks <paramref name="preferredSlot"/> unless it is
+            the currently published slot (which readers may be copying right now), in
+            which case the next slot is used. Marks the chosen slot as being written
+            (odd sequence) and returns its destination span. Must be paired with
+            <see cref="M:VL.Video.VirtualCamera.VCamSlotRing.EndWrite(System.Int32,System.Int64)"/> on the returned slot.
+            </summary>
+            <param name="preferredSlot">The slot the writer would like to use next.</param>
+            <param name="chosenSlot">The slot actually locked for writing.</param>
+        </member>
+        <member name="M:VL.Video.VirtualCamera.VCamSlotRing.EndWrite(System.Int32,System.Int64)">
+            <summary>
+            Completes the frame started with <see cref="M:VL.Video.VirtualCamera.VCamSlotRing.BeginWrite(System.Int32,System.Int32@)"/>: marks the slot
+            sequence even again, publishes the slot as latest and stores the new frame
+            counter value.
+            </summary>
+            <param name="slot">The slot returned by <see cref="M:VL.Video.VirtualCamera.VCamSlotRing.BeginWrite(System.Int32,System.Int32@)"/>.</param>
+            <param name="frameCounter">The total number of frames published including this one.</param>
+        </member>
+        <member name="M:VL.Video.VirtualCamera.VCamSlotRing.TryReadLatest(System.Span{System.Byte},System.Int64@)">
+            <summary>
+            Copies the latest published frame into <paramref name="destination"/>,
+            which must be at least <see cref="P:VL.Video.VirtualCamera.VCamSlotRing.SlotSizeInBytes"/> long. Returns false
+            when no frame has been published yet, the published index is out of range
+            (corrupt or uninitialized memory) or every retry hit a concurrent write
+            (torn read).
+            </summary>
+            <param name="destination">Target buffer for the frame data.</param>
+            <param name="frameCounter">Total number of frames published by the writer
+            at the time of the read, usable to detect new frames.</param>
         </member>
         <member name="T:Windows.Win32.System.Com.BINDPTR">
             <summary>Describes a pointer.</summary>

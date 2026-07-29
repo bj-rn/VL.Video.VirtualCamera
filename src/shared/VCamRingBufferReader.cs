@@ -19,6 +19,7 @@ namespace VL.Video.VirtualCamera
         private readonly MemoryMappedFile file;
         private readonly MemoryMappedViewAccessor accessor;
         private readonly byte* basePointer;
+        private readonly VCamSlotRing ring;
         private bool disposed;
 
         public int Width { get; }
@@ -55,6 +56,11 @@ namespace VL.Video.VirtualCamera
             SlotCount = slotCount;
             SlotSizeInBytes = slotSizeInBytes;
             AllocatorSampleCount = allocatorSampleCount;
+
+            ring = new VCamSlotRing(basePointer,
+                VCamProtocol.OffsetLatestSlot, VCamProtocol.OffsetFrameCounter,
+                VCamProtocol.OffsetSlotSequences, VCamProtocol.HeaderSize,
+                slotCount, slotSizeInBytes);
         }
 
         /// <summary>
@@ -162,32 +168,7 @@ namespace VL.Video.VirtualCamera
         public bool TryReadLatest(Span<byte> destination, out long frameCounter)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
-            frameCounter = 0;
-            if (destination.Length < SlotSizeInBytes)
-                return false;
-
-            for (var attempt = 0; attempt < 3; attempt++)
-            {
-                var slot = Volatile.Read(ref *(int*)(basePointer + VCamProtocol.OffsetLatestSlot));
-                if (slot < 0 || slot >= SlotCount)
-                    return false;
-
-                ref var sequence = ref *(long*)(basePointer + VCamProtocol.OffsetSlotSequences + slot * sizeof(long));
-                var sequenceBefore = Volatile.Read(ref sequence);
-                if ((sequenceBefore & 1) != 0)
-                    continue; // slot is being written right now
-
-                var source = new ReadOnlySpan<byte>(
-                    basePointer + VCamProtocol.HeaderSize + (long)slot * SlotSizeInBytes, SlotSizeInBytes);
-                source.CopyTo(destination);
-
-                if (Volatile.Read(ref sequence) == sequenceBefore)
-                {
-                    frameCounter = Volatile.Read(ref *(long*)(basePointer + VCamProtocol.OffsetFrameCounter));
-                    return true;
-                }
-            }
-            return false;
+            return ring.TryReadLatest(destination, out frameCounter);
         }
 
         /// <summary>

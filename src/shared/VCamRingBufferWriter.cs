@@ -25,6 +25,7 @@ namespace VL.Video.VirtualCamera
         private readonly MemoryMappedFile file;
         private readonly MemoryMappedViewAccessor accessor;
         private readonly byte* basePointer;
+        private readonly VCamSlotRing ring;
         private long frameCounter;
         private int currentSlot = -1;
         private int nextSlot;
@@ -56,6 +57,11 @@ namespace VL.Video.VirtualCamera
             StrideInBytes = width * VCamProtocol.BytesPerPixel;
             SlotSizeInBytes = StrideInBytes * height;
             AllocatorSampleCount = allocatorSampleCount;
+
+            ring = new VCamSlotRing(basePointer,
+                VCamProtocol.OffsetLatestSlot, VCamProtocol.OffsetFrameCounter,
+                VCamProtocol.OffsetSlotSequences, VCamProtocol.HeaderSize,
+                VCamProtocol.SlotCount, SlotSizeInBytes);
 
             if (reuseExistingFile)
                 ReinitializeHeader();
@@ -267,8 +273,7 @@ namespace VL.Video.VirtualCamera
             *(int*)(p + VCamProtocol.OffsetSlotSizeInBytes) = SlotSizeInBytes;
             *(int*)(p + VCamProtocol.OffsetAllocatorSampleCount) = AllocatorSampleCount;
             Volatile.Write(ref *(long*)(p + VCamProtocol.OffsetWriterHeartbeatTicks), DateTime.UtcNow.Ticks);
-            Volatile.Write(ref *(int*)(p + VCamProtocol.OffsetLatestSlot), -1);
-            Volatile.Write(ref *(long*)(p + VCamProtocol.OffsetFrameCounter), 0);
+            ring.Initialize();
             // Slot sequences start at zero (fresh file), publish the magic last so a
             // reader that opens a half initialized file rejects it.
             Volatile.Write(ref *(uint*)(p + VCamProtocol.OffsetMagic), VCamProtocol.Magic);
@@ -276,27 +281,17 @@ namespace VL.Video.VirtualCamera
 
         /// <summary>
         /// Takes over an existing file whose header was validated, while readers may
-        /// still hold live mappings on it. Withdraws the published slot first, then
-        /// sanitizes slot sequences left odd by a crashed writer by bumping them to
-        /// even. Sequences are never reset to zero: reproducing a value a concurrent
-        /// reader already captured would defeat the torn read detection (ABA). The
-        /// frame counter continues monotonically from the previous generation.
+        /// still hold live mappings on it. The slot ring is sanitized for the new
+        /// writer generation (see <see cref="VCamSlotRing.SanitizeForNewWriter"/>)
+        /// and the frame counter continues monotonically from the previous one.
         /// </summary>
         private void ReinitializeHeader()
         {
             var p = basePointer;
-            Volatile.Write(ref *(int*)(p + VCamProtocol.OffsetLatestSlot), -1);
-            for (var slot = 0; slot < VCamProtocol.SlotCount; slot++)
-            {
-                ref var sequence = ref *(long*)(p + VCamProtocol.OffsetSlotSequences + slot * sizeof(long));
-                var value = Volatile.Read(ref sequence);
-                if ((value & 1) != 0)
-                    Volatile.Write(ref sequence, value + 1);
-            }
+            frameCounter = ring.SanitizeForNewWriter();
             *(int*)(p + VCamProtocol.OffsetFpsNumerator) = FpsNumerator;
             *(int*)(p + VCamProtocol.OffsetFpsDenominator) = FpsDenominator;
             *(int*)(p + VCamProtocol.OffsetAllocatorSampleCount) = AllocatorSampleCount;
-            frameCounter = Volatile.Read(ref *(long*)(p + VCamProtocol.OffsetFrameCounter));
             Heartbeat();
         }
 
@@ -311,17 +306,9 @@ namespace VL.Video.VirtualCamera
             if (currentSlot >= 0)
                 throw new InvalidOperationException("BeginWriteSlot called twice without EndWriteSlot.");
 
-            var published = Volatile.Read(ref *(int*)(basePointer + VCamProtocol.OffsetLatestSlot));
-            var slot = nextSlot;
-            if (slot == published)
-                slot = (slot + 1) % VCamProtocol.SlotCount;
+            var span = ring.BeginWrite(nextSlot, out var slot);
             currentSlot = slot;
-
-            // Mark the slot as being written (odd sequence)
-            ref var sequence = ref *(long*)(basePointer + VCamProtocol.OffsetSlotSequences + slot * sizeof(long));
-            Volatile.Write(ref sequence, Volatile.Read(ref sequence) + 1);
-
-            return new Span<byte>(SlotPointer(slot), SlotSizeInBytes);
+            return span;
         }
 
         /// <summary>
@@ -336,12 +323,8 @@ namespace VL.Video.VirtualCamera
                 throw new InvalidOperationException("EndWriteSlot called without BeginWriteSlot.");
             currentSlot = -1;
 
-            ref var sequence = ref *(long*)(basePointer + VCamProtocol.OffsetSlotSequences + slot * sizeof(long));
-            Volatile.Write(ref sequence, Volatile.Read(ref sequence) + 1);
-
-            Volatile.Write(ref *(int*)(basePointer + VCamProtocol.OffsetLatestSlot), slot);
             frameCounter++;
-            Volatile.Write(ref *(long*)(basePointer + VCamProtocol.OffsetFrameCounter), frameCounter);
+            ring.EndWrite(slot, frameCounter);
             Heartbeat();
 
             nextSlot = (slot + 1) % VCamProtocol.SlotCount;
@@ -358,9 +341,6 @@ namespace VL.Video.VirtualCamera
             ObjectDisposedException.ThrowIf(disposed, this);
             Volatile.Write(ref *(long*)(basePointer + VCamProtocol.OffsetWriterHeartbeatTicks), DateTime.UtcNow.Ticks);
         }
-
-        private byte* SlotPointer(int slot) =>
-            basePointer + VCamProtocol.HeaderSize + (long)slot * SlotSizeInBytes;
 
         public void Dispose()
         {
