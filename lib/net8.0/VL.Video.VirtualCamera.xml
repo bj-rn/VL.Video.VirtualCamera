@@ -23,6 +23,36 @@
             DLL is not readable by the Frame Server service.
             </summary>
         </member>
+        <member name="T:VL.Video.VirtualCamera.ProducerStats">
+            <summary>
+            Accumulates producer side evidence for the node's Diagnostics pin: how many
+            frames arrive from the video stream, how many reach the shared ring buffer,
+            how long the handoff blocks the pushing (render) thread and how long the
+            ring writes take. Consumed and reset roughly once per second. Thread safe,
+            callers are the render thread (handoff) and the writer worker.
+            BCL only and linked into the test project.
+            </summary>
+        </member>
+        <member name="M:VL.Video.VirtualCamera.ProducerStats.OnReceived">
+            <summary>A frame arrived from the video stream.</summary>
+        </member>
+        <member name="M:VL.Video.VirtualCamera.ProducerStats.OnDropped">
+            <summary>A pending frame was replaced by a newer one before it was written.</summary>
+        </member>
+        <member name="M:VL.Video.VirtualCamera.ProducerStats.OnHandoff(System.Double)">
+            <summary>Time the pushing thread spent inside the handoff.</summary>
+        </member>
+        <member name="M:VL.Video.VirtualCamera.ProducerStats.OnWritten(System.Double,System.Boolean)">
+            <summary>A frame was written into the ring buffer.</summary>
+            <param name="milliseconds">Duration of the complete write including any
+            flattening copy.</param>
+            <param name="contiguousSource">True when the source frame memory was
+            contiguous (no CopyToAsync flattening pass was needed).</param>
+        </member>
+        <member name="M:VL.Video.VirtualCamera.ProducerStats.ConsumeReport(System.Double)">
+            <summary>Formats the accumulated numbers as one line and starts over.</summary>
+            <param name="elapsedSeconds">Length of the report interval.</param>
+        </member>
         <member name="T:VL.Video.VirtualCamera.StartRetryTimer">
             <summary>
             Paces start attempts of the virtual camera: the first check after
@@ -54,7 +84,7 @@
             register.cmd script in the virtualcam folder of this package.
             </summary>
         </member>
-        <member name="M:VL.Video.VirtualCamera.VirtualCamera.Update(System.Boolean@,System.String@,VL.Lib.Basics.Video.VideoStream,System.String,Stride.Core.Mathematics.Int2,System.Single,System.Int32,System.Boolean)">
+        <member name="M:VL.Video.VirtualCamera.VirtualCamera.Update(System.Boolean@,System.String@,System.String@,VL.Lib.Basics.Video.VideoStream,System.String,Stride.Core.Mathematics.Int2,System.Single,System.Int32,System.Boolean)">
             <summary>
             Updates the virtual camera. Changing the friendly name, size or frame rate
             restarts the camera, consuming apps reconnect automatically.
@@ -78,6 +108,14 @@
             dropped requests). Valid range 2 to 16, default 4. Applied when the camera starts,
             changing it restarts the camera.</param>
             <param name="enabled">Turns the virtual camera on or off. While off the camera is removed from the system.</param>
+            <param name="diagnostics">Producer side performance counters, refreshed about
+            once per second: frames arriving from the video stream (in), frames written
+            into the shared buffer (written), frames replaced by newer ones before being
+            written (dropped), time the pushing thread spent inside the handoff
+            (block avg/max, high values mean the camera slows the render loop down),
+            duration of the buffer writes (write avg/max, high values point at memory or
+            disk pressure on the shared buffer) and whether source frames were contiguous
+            (c) or needed a flattening copy (f).</param>
         </member>
         <member name="M:VL.Video.VirtualCamera.VirtualCamera.CopyPixels(System.ReadOnlySpan{System.Byte},System.Int32,System.Int32,System.Boolean,System.Int32,System.Int32,System.Span{System.Byte})">
             <summary>

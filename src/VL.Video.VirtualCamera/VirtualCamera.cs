@@ -1,6 +1,7 @@
 #nullable enable
 using System.Collections.Concurrent;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Reactive;
 using System.Reactive.Disposables;
 using System.Reactive.Linq;
@@ -57,6 +58,10 @@ namespace VL.Video.VirtualCamera
         private readonly StartRetryTimer startRetry = new(StartRetryIntervalMilliseconds);
         private volatile string statusText = StatusStopped;
 
+        private readonly ProducerStats producerStats = new();
+        private long lastDiagnosticsReport = Environment.TickCount64;
+        private string diagnosticsText = "";
+
         /// <summary>
         /// Updates the virtual camera. Changing the friendly name, size or frame rate
         /// restarts the camera, consuming apps reconnect automatically.
@@ -80,9 +85,18 @@ namespace VL.Video.VirtualCamera
         /// dropped requests). Valid range 2 to 16, default 4. Applied when the camera starts,
         /// changing it restarts the camera.</param>
         /// <param name="enabled">Turns the virtual camera on or off. While off the camera is removed from the system.</param>
+        /// <param name="diagnostics">Producer side performance counters, refreshed about
+        /// once per second: frames arriving from the video stream (in), frames written
+        /// into the shared buffer (written), frames replaced by newer ones before being
+        /// written (dropped), time the pushing thread spent inside the handoff
+        /// (block avg/max, high values mean the camera slows the render loop down),
+        /// duration of the buffer writes (write avg/max, high values point at memory or
+        /// disk pressure on the shared buffer) and whether source frames were contiguous
+        /// (c) or needed a flattening copy (f).</param>
         public void Update(
             out bool isRunning,
             out string status,
+            [Pin(Visibility = VL.Model.PinVisibility.Optional)] out string diagnostics,
             VideoStream? videoStream,
             [DefaultValue(VCamProtocol.DefaultFriendlyName)] string friendlyName,
             [DefaultValue(typeof(Int2), "1920, 1080")] Int2 size,
@@ -136,8 +150,17 @@ namespace VL.Video.VirtualCamera
             // also when the video stream currently delivers no new frames
             writer?.Heartbeat();
 
+            var now = Environment.TickCount64;
+            var elapsed = now - lastDiagnosticsReport;
+            if (elapsed >= 1000)
+            {
+                lastDiagnosticsReport = now;
+                diagnosticsText = producerStats.ConsumeReport(elapsed / 1000.0);
+            }
+
             isRunning = running;
             status = statusText;
+            diagnostics = diagnosticsText;
         }
 
         private void TryStart()
@@ -253,6 +276,7 @@ namespace VL.Video.VirtualCamera
 
         private Task<Unit> SendAsync(IResourceProvider<VideoFrame> provider)
         {
+            producerStats.OnReceived();
             var queue = frames;
             if (queue is null || queue.IsAddingCompleted)
                 return Task.FromResult(Unit.Default);
@@ -264,6 +288,7 @@ namespace VL.Video.VirtualCamera
                 return Task.FromResult(Unit.Default);
             }
 
+            var started = Stopwatch.GetTimestamp();
             var tcs = new TaskCompletionSource<Unit>();
             try
             {
@@ -277,8 +302,15 @@ namespace VL.Video.VirtualCamera
                 handle.Dispose();
                 return Task.FromResult(Unit.Default);
             }
+            finally
+            {
+                producerStats.OnHandoff(ElapsedMilliseconds(started));
+            }
             return tcs.Task;
         }
+
+        private static double ElapsedMilliseconds(long startedTimestamp)
+            => (Stopwatch.GetTimestamp() - startedTimestamp) * 1000.0 / Stopwatch.Frequency;
 
         private async Task RunSendLoopAsync(
             BlockingCollection<(TaskCompletionSource<Unit> tcs, IResourceHandle<VideoFrame> handle)> queue,
@@ -323,7 +355,9 @@ namespace VL.Video.VirtualCamera
                     return;
             }
 
-            if (!frame.TryGetMemory(out var memory))
+            var started = Stopwatch.GetTimestamp();
+            var contiguousSource = frame.TryGetMemory(out var memory);
+            if (!contiguousSource)
             {
                 // Not contiguous (row pitch) or not CPU backed, flatten into a reusable buffer
                 var length = frame.LengthInBytes;
@@ -337,6 +371,7 @@ namespace VL.Video.VirtualCamera
             }
 
             WriteToSlot(memory, frame.Width, frame.Height, swapRedBlue, writer);
+            producerStats.OnWritten(ElapsedMilliseconds(started), contiguousSource);
             statusText = StatusRunning;
         }
 
