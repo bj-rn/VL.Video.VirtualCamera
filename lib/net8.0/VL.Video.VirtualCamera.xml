@@ -183,6 +183,102 @@
         <member name="M:VL.Video.VirtualCamera.VCamColorConvert.ConvertReference(System.ReadOnlySpan{System.Byte},System.Int32,System.Int32,System.Span{System.Byte},System.Int32,System.Span{System.Byte},System.Int32)">
             <summary>Scalar reference implementation, kept for verification.</summary>
         </member>
+        <member name="T:VL.Video.VirtualCamera.VCamFrameSection">
+             <summary>
+             The named pagefile backed section holding the frame slots and all runtime
+             seqlock state of protocol version 2 (see <see cref="T:VL.Video.VirtualCamera.VCamProtocol"/>). The
+             section is created by the media source (inside the Frame Server service
+             creating a Global object needs no privilege), the vvvv node opens it for
+             writing and consuming apps open it for reading, both gated only by the
+             section's DACL. Because the memory has no file system backing, publishing
+             frames causes no disk writeback.
+            
+             A freshly created section is zeroed, which readers must never interpret as
+             content (slot index 0 would look published). The writer therefore
+             initializes the header and publishes <see cref="F:VL.Video.VirtualCamera.VCamProtocol.SectionMagic"/>
+             LAST; readers serve frames only once the magic is present. Only BCL types
+             are used and the code is NativeAOT safe.
+             </summary>
+        </member>
+        <member name="M:VL.Video.VirtualCamera.VCamFrameSection.TryOpen(System.String,System.Int32,System.Int32,System.Boolean)">
+            <summary>
+            Tries to open an existing section of the given name and maps it at the
+            size the dimensions demand. Returns null when the section does not
+            exist, access is denied by its DACL or the existing section is too
+            small (a name squatter or a stale layout), all of which the caller
+            treats as "not attached, retry later".
+            </summary>
+            <param name="name">Kernel object name including the namespace prefix.</param>
+            <param name="width">Expected camera output width in pixels.</param>
+            <param name="height">Expected camera output height in pixels.</param>
+            <param name="writable">True on the writer side (the vvvv node), false
+            for readers (the media source).</param>
+        </member>
+        <member name="M:VL.Video.VirtualCamera.VCamFrameSection.CreateLocal(System.String,System.Int32,System.Int32)">
+            <summary>
+            Creates a new zeroed section in the caller's session local namespace.
+            Used by tests and by the explicit local test mode of the media source;
+            the production Global section is created with a DACL via CreateFileMappingW
+            (see SectionFactory in the media source), then opened with <see cref="M:VL.Video.VirtualCamera.VCamFrameSection.TryOpen(System.String,System.Int32,System.Int32,System.Boolean)"/>.
+            </summary>
+            <param name="name">Kernel object name, without a namespace prefix.</param>
+            <param name="width">Camera output width in pixels.</param>
+            <param name="height">Camera output height in pixels.</param>
+        </member>
+        <member name="M:VL.Video.VirtualCamera.VCamFrameSection.FromMapping(System.IO.MemoryMappedFiles.MemoryMappedFile@,System.Int32,System.Int32,System.Boolean)">
+            <summary>
+            Maps the section at the exact expected size and wraps it. Returns null
+            (disposing the mapping) when the view cannot be created, which is how
+            an existing section of the wrong (smaller) size surfaces.
+            </summary>
+        </member>
+        <member name="P:VL.Video.VirtualCamera.VCamFrameSection.IsInitialized">
+            <summary>
+            True once a writer has initialized the section (magic and version are
+            in place). Readers must not interpret the memory before this.
+            </summary>
+        </member>
+        <member name="P:VL.Video.VirtualCamera.VCamFrameSection.WriterGeneration">
+            <summary>
+            The writer generation, incremented every time a writer attaches to a
+            section that survived its previous writer. Diagnostics only.
+            </summary>
+        </member>
+        <member name="M:VL.Video.VirtualCamera.VCamFrameSection.AttachAsWriter">
+            <summary>
+            Takes ownership of the section as the writer. A fresh zeroed section is
+            initialized from scratch (generation 1, magic published last). A section
+            that already carries the magic survived a previous writer through the
+            handles of readers: the published slot is withdrawn, odd slot sequences
+            are bumped to even (never reset, see <see cref="M:VL.Video.VirtualCamera.VCamSlotRing.SanitizeForNewWriter"/>),
+            the frame counter continues and the generation is incremented.
+            </summary>
+        </member>
+        <member name="M:VL.Video.VirtualCamera.VCamFrameSection.BeginWriteSlot">
+            <summary>
+            Starts writing the next frame. Returns the destination span of exactly
+            <see cref="P:VL.Video.VirtualCamera.VCamFrameSection.SlotSizeInBytes"/> bytes (BGRA, top down, no row padding).
+            Must be paired with <see cref="M:VL.Video.VirtualCamera.VCamFrameSection.EndWriteSlot"/>. Writer side only, after
+            <see cref="M:VL.Video.VirtualCamera.VCamFrameSection.AttachAsWriter"/>.
+            </summary>
+        </member>
+        <member name="M:VL.Video.VirtualCamera.VCamFrameSection.EndWriteSlot">
+            <summary>
+            Completes the frame started with <see cref="M:VL.Video.VirtualCamera.VCamFrameSection.BeginWriteSlot"/> and
+            publishes it as the latest slot.
+            </summary>
+        </member>
+        <member name="M:VL.Video.VirtualCamera.VCamFrameSection.TryReadLatest(System.Span{System.Byte},System.Int64@)">
+            <summary>
+            Copies the latest published frame into <paramref name="destination"/>,
+            which must be at least <see cref="P:VL.Video.VirtualCamera.VCamFrameSection.SlotSizeInBytes"/> long. Returns false
+            when the section is not initialized by a writer yet, no frame has been
+            published or every retry hit a concurrent write (torn read).
+            </summary>
+            <param name="destination">Target buffer for the BGRA frame data.</param>
+            <param name="frameCounter">Total number of frames published by the writer
+            at the time of the read, usable to detect new frames.</param>
+        </member>
         <member name="T:VL.Video.VirtualCamera.VCamProtocol">
              <summary>
              Constants and the on disk layout of the shared frame buffer file used to move
@@ -263,6 +359,57 @@
         </member>
         <member name="F:VL.Video.VirtualCamera.VCamProtocol.MaxDimension">
             <summary>Upper bound for width and height accepted by the reader.</summary>
+        </member>
+        <member name="F:VL.Video.VirtualCamera.VCamProtocol.SectionMagic">
+            <summary>'VVCS' as little endian uint, identifies the frame section.
+            Written LAST by the writer taking over the section, so readers reject
+            freshly created zeroed memory until a writer initialized it.</summary>
+        </member>
+        <member name="F:VL.Video.VirtualCamera.VCamProtocol.SectionVersion">
+            <summary>Layout version of the frame section, bump on any change.</summary>
+        </member>
+        <member name="F:VL.Video.VirtualCamera.VCamProtocol.SectionHeaderSize">
+            <summary>Reserved size of the section header before the first slot.</summary>
+        </member>
+        <member name="F:VL.Video.VirtualCamera.VCamProtocol.GlobalSectionPrefix">
+            <summary>Kernel namespace prefix of the production section. The global
+            namespace makes the section visible across sessions (Frame Server in
+            session 0, vvvv and consumers in the user session).</summary>
+        </member>
+        <member name="F:VL.Video.VirtualCamera.VCamProtocol.LocalSectionEnvironmentVariable">
+            <summary>
+            Environment variable that switches the section into the session local
+            namespace for in process tests on machines where no Frame Server is
+            involved (smoke test, Windows 10). Set to "1" to activate. Both the
+            node and the media source honor it; never set it in production, a
+            local section next to the real global one would serve black forever.
+            </summary>
+        </member>
+        <member name="F:VL.Video.VirtualCamera.VCamProtocol.SectionSddl">
+            <summary>
+            Security descriptor of the frame section: Authenticated Users read and
+            write (the vvvv node maps the section for writing), Everyone read,
+            ALL APPLICATION PACKAGES read (AppContainer consumers like the Windows
+            Camera app) and ALL RESTRICTED APPLICATION PACKAGES read (LPAC
+            consumers like browser media hosts). Write access could be tightened
+            to INTERACTIVE if needed; single writer exclusivity is enforced via
+            the file, not the section DACL.
+            </summary>
+        </member>
+        <member name="M:VL.Video.VirtualCamera.VCamProtocol.SectionName(System.Int32,System.Int32,System.String)">
+            <summary>
+            Name of the frame section for the given output size. Everything that
+            determines the section layout (version, dimensions) is part of the
+            name, so a size change simply addresses a different section and stale
+            consumers can never misinterpret the memory.
+            </summary>
+            <param name="width">Camera output width in pixels.</param>
+            <param name="height">Camera output height in pixels.</param>
+            <param name="prefix">Kernel namespace prefix, defaults to the global
+            namespace. Tests pass an empty string for a session local section.</param>
+        </member>
+        <member name="M:VL.Video.VirtualCamera.VCamProtocol.SectionSize(System.Int32,System.Int32)">
+            <summary>Total size in bytes of the frame section for the given output size.</summary>
         </member>
         <member name="P:VL.Video.VirtualCamera.VCamProtocol.DataDirectory">
             <summary>

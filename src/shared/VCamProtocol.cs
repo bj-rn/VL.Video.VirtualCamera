@@ -102,6 +102,81 @@ namespace VL.Video.VirtualCamera
         /// <summary>Upper bound for width and height accepted by the reader.</summary>
         public const int MaxDimension = 16384;
 
+        // ---- Frame section (protocol version 2) -------------------------------
+        //
+        // In version 2 the frame slots and all runtime seqlock state live in a
+        // named pagefile backed section instead of the file, so publishing frames
+        // dirties no file system pages at all (no disk writeback, no SSD wear).
+        // The section is CREATED by the media source: inside the Frame Server
+        // service (Local Service, session 0) creating a Global\ object needs no
+        // privilege, while the vvvv process in the user session merely OPENS it,
+        // which is gated only by the section's DACL. The file keeps configuration,
+        // writer heartbeat and single writer exclusivity.
+
+        /// <summary>'VVCS' as little endian uint, identifies the frame section.
+        /// Written LAST by the writer taking over the section, so readers reject
+        /// freshly created zeroed memory until a writer initialized it.</summary>
+        public const uint SectionMagic = 0x53435656;
+
+        /// <summary>Layout version of the frame section, bump on any change.</summary>
+        public const uint SectionVersion = 2;
+
+        /// <summary>Reserved size of the section header before the first slot.</summary>
+        public const int SectionHeaderSize = 4096;
+
+        // Field offsets within the section header. The slot sequence numbers
+        // (one long per slot, MaxSlotCount entries reserved) must stay inside
+        // SectionHeaderSize.
+        public const int SectionOffsetMagic = 0;
+        public const int SectionOffsetVersion = 4;
+        public const int SectionOffsetLatestSlot = 8;
+        public const int SectionOffsetFrameCounter = 16;
+        public const int SectionOffsetWriterGeneration = 24;
+        public const int SectionOffsetSlotSequences = 32;
+
+        /// <summary>Kernel namespace prefix of the production section. The global
+        /// namespace makes the section visible across sessions (Frame Server in
+        /// session 0, vvvv and consumers in the user session).</summary>
+        public const string GlobalSectionPrefix = "Global\\";
+
+        /// <summary>
+        /// Environment variable that switches the section into the session local
+        /// namespace for in process tests on machines where no Frame Server is
+        /// involved (smoke test, Windows 10). Set to "1" to activate. Both the
+        /// node and the media source honor it; never set it in production, a
+        /// local section next to the real global one would serve black forever.
+        /// </summary>
+        public const string LocalSectionEnvironmentVariable = "VCAM_SECTION_LOCAL";
+
+        /// <summary>
+        /// Security descriptor of the frame section: Authenticated Users read and
+        /// write (the vvvv node maps the section for writing), Everyone read,
+        /// ALL APPLICATION PACKAGES read (AppContainer consumers like the Windows
+        /// Camera app) and ALL RESTRICTED APPLICATION PACKAGES read (LPAC
+        /// consumers like browser media hosts). Write access could be tightened
+        /// to INTERACTIVE if needed; single writer exclusivity is enforced via
+        /// the file, not the section DACL.
+        /// </summary>
+        public const string SectionSddl =
+            "D:P(A;;GRGW;;;AU)(A;;GR;;;WD)(A;;GR;;;AC)(A;;GR;;;S-1-15-2-2)";
+
+        /// <summary>
+        /// Name of the frame section for the given output size. Everything that
+        /// determines the section layout (version, dimensions) is part of the
+        /// name, so a size change simply addresses a different section and stale
+        /// consumers can never misinterpret the memory.
+        /// </summary>
+        /// <param name="width">Camera output width in pixels.</param>
+        /// <param name="height">Camera output height in pixels.</param>
+        /// <param name="prefix">Kernel namespace prefix, defaults to the global
+        /// namespace. Tests pass an empty string for a session local section.</param>
+        public static string SectionName(int width, int height, string prefix = GlobalSectionPrefix) =>
+            $"{prefix}vvvv-vcam0-v2-{width}x{height}";
+
+        /// <summary>Total size in bytes of the frame section for the given output size.</summary>
+        public static long SectionSize(int width, int height) =>
+            SectionHeaderSize + (long)SlotCount * width * BytesPerPixel * height;
+
         /// <summary>
         /// Directory holding the shared frame buffer file. ProgramData is used because
         /// it resolves to the same path for the user session and for the Frame Server
