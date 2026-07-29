@@ -50,8 +50,11 @@ namespace VL.Video.VirtualCamera
         private VCamRingBufferWriter? writer;
         private VirtualCameraHost? camera;
         private IDisposable? mfHandle;
-        private BlockingCollection<(TaskCompletionSource<Unit> tcs, IResourceHandle<VideoFrame> handle)>? frames;
-        private Task? sendTask;
+        private readonly object handoffGate = new();
+        private (TaskCompletionSource<Unit> tcs, IResourceHandle<VideoFrame> handle)? pendingFrame;
+        private AutoResetEvent? frameAvailable;
+        private ManualResetEvent? workerStop;
+        private Thread? sendThread;
         private MemoryOwner<byte>? copyBuffer;
 
         private bool running;
@@ -231,8 +234,15 @@ namespace VL.Video.VirtualCamera
                 return;
             }
 
-            frames = new(boundedCapacity: 1);
-            sendTask = Task.Run(() => RunSendLoopAsync(frames, writer!));
+            DrainPendingFrame();
+            frameAvailable = new AutoResetEvent(false);
+            workerStop = new ManualResetEvent(false);
+            sendThread = new Thread(() => RunSendLoop(writer!))
+            {
+                IsBackground = true,
+                Name = "VirtualCamera ring writer",
+            };
+            sendThread.Start();
             running = true;
             statusText = StatusRunning;
         }
@@ -250,14 +260,18 @@ namespace VL.Video.VirtualCamera
 
         private void TearDown()
         {
-            if (frames is not null)
+            if (sendThread is not null)
             {
-                frames.CompleteAdding();
-                try { sendTask?.Wait(); } catch { }
-                frames.Dispose();
-                frames = null;
-                sendTask = null;
+                workerStop?.Set();
+                if (!sendThread.Join(TimeSpan.FromSeconds(2)))
+                    statusText = "Ring writer thread did not stop in time.";
+                sendThread = null;
             }
+            DrainPendingFrame();
+            frameAvailable?.Dispose();
+            frameAvailable = null;
+            workerStop?.Dispose();
+            workerStop = null;
 
             if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
                 camera?.Dispose();
@@ -274,11 +288,19 @@ namespace VL.Video.VirtualCamera
             startRetry.Reset();
         }
 
+        /// <summary>
+        /// Hands a frame to the writer worker without ever blocking the pushing
+        /// thread (the upstream ToVideoStream node pushes on the render thread, so
+        /// any blocking here would slow the whole app down). Latest wins: when the
+        /// worker has not picked up the previous frame yet, that frame is dropped
+        /// and replaced by the newer one.
+        /// </summary>
         private Task<Unit> SendAsync(IResourceProvider<VideoFrame> provider)
         {
             producerStats.OnReceived();
-            var queue = frames;
-            if (queue is null || queue.IsAddingCompleted)
+            var stop = workerStop;
+            var available = frameAvailable;
+            if (stop is null || available is null)
                 return Task.FromResult(Unit.Default);
 
             var handle = provider?.GetHandle();
@@ -290,54 +312,79 @@ namespace VL.Video.VirtualCamera
 
             var started = Stopwatch.GetTimestamp();
             var tcs = new TaskCompletionSource<Unit>();
+            lock (handoffGate)
+            {
+                if (pendingFrame is { } stale)
+                {
+                    stale.handle.Dispose();
+                    stale.tcs.SetResult(default);
+                    producerStats.OnDropped();
+                }
+                pendingFrame = (tcs, handle);
+            }
             try
             {
-                // Bounded capacity of one: blocks the producing thread until the
-                // previous frame was written, newest frame wins
-                queue.Add((tcs, handle));
+                available.Set();
             }
-            catch (InvalidOperationException)
+            catch (ObjectDisposedException)
             {
-                // The queue completed while we were adding (camera teardown)
-                handle.Dispose();
-                return Task.FromResult(Unit.Default);
+                // Teardown raced us; the pending frame is drained there or on the
+                // next start
             }
-            finally
-            {
-                producerStats.OnHandoff(ElapsedMilliseconds(started));
-            }
+            producerStats.OnHandoff(ElapsedMilliseconds(started));
             return tcs.Task;
         }
 
         private static double ElapsedMilliseconds(long startedTimestamp)
             => (Stopwatch.GetTimestamp() - startedTimestamp) * 1000.0 / Stopwatch.Frequency;
 
-        private async Task RunSendLoopAsync(
-            BlockingCollection<(TaskCompletionSource<Unit> tcs, IResourceHandle<VideoFrame> handle)> queue,
-            VCamRingBufferWriter writer)
+        private void DrainPendingFrame()
         {
-            foreach (var (tcs, handle) in queue.GetConsumingEnumerable())
+            lock (handoffGate)
             {
-                try
+                if (pendingFrame is { } stale)
                 {
-                    var frame = handle.Resource;
-                    if (frame is not null)
-                        await WriteFrameAsync(frame, writer);
-                    tcs.SetResult(default);
-                }
-                catch (Exception e)
-                {
-                    statusText = $"Failed to write a frame: {e.Message}";
-                    tcs.SetResult(default);
-                }
-                finally
-                {
-                    handle.Dispose();
+                    stale.handle.Dispose();
+                    stale.tcs.SetResult(default);
+                    pendingFrame = null;
                 }
             }
         }
 
-        private async Task WriteFrameAsync(VideoFrame frame, VCamRingBufferWriter writer)
+        private void RunSendLoop(VCamRingBufferWriter writer)
+        {
+            var handles = new WaitHandle[] { workerStop!, frameAvailable! };
+            while (WaitHandle.WaitAny(handles) == 1)
+            {
+                (TaskCompletionSource<Unit> tcs, IResourceHandle<VideoFrame> handle)? item;
+                lock (handoffGate)
+                {
+                    item = pendingFrame;
+                    pendingFrame = null;
+                }
+                if (item is null)
+                    continue;
+
+                var (tcs, handle) = item.Value;
+                try
+                {
+                    var frame = handle.Resource;
+                    if (frame is not null)
+                        WriteFrame(frame, writer);
+                }
+                catch (Exception e)
+                {
+                    statusText = $"Failed to write a frame: {e.Message}";
+                }
+                finally
+                {
+                    handle.Dispose();
+                    tcs.SetResult(default);
+                }
+            }
+        }
+
+        private void WriteFrame(VideoFrame frame, VCamRingBufferWriter writer)
         {
             bool swapRedBlue;
             switch (frame.PixelFormat)
@@ -366,7 +413,8 @@ namespace VL.Video.VirtualCamera
                     copyBuffer?.Dispose();
                     copyBuffer = MemoryOwner<byte>.Allocate(length);
                 }
-                await frame.CopyToAsync(copyBuffer.Memory);
+                // Synchronous wait is fine, this runs on the dedicated writer thread
+                frame.CopyToAsync(copyBuffer.Memory).GetAwaiter().GetResult();
                 memory = copyBuffer.Memory[..length];
             }
 
