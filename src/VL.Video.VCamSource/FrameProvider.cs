@@ -14,9 +14,12 @@ namespace VL.Video.VirtualCamera.VCamSource
 
     /// <summary>
     /// Serves pixel data for RequestSample: reads the latest BGRA frame from the
-    /// shared ring buffer, falls back to black when the vvvv process is gone and
-    /// converts to NV12 in process (see <see cref="VCamColorConvert"/>) when that
-    /// subtype was negotiated.
+    /// pagefile backed frame section, falls back to black when the vvvv process is
+    /// gone and converts to NV12 in process (see <see cref="VCamColorConvert"/>)
+    /// when that subtype was negotiated. The configuration file only supplies the
+    /// camera format and the writer heartbeat; the section holding the frames is
+    /// created here (see <see cref="SectionFactory"/>, the Frame Server instance
+    /// wins, consumer instances just open it).
     /// </summary>
     internal sealed unsafe class FrameProvider : IDisposable
     {
@@ -24,9 +27,13 @@ namespace VL.Video.VirtualCamera.VCamSource
         private const long ReopenIntervalTicks = TimeSpan.TicksPerSecond;
 
         private readonly byte[] staging;
+        private readonly string sectionName;
         private VCamRingBufferReader? reader;
+        private VCamFrameSection? section;
+        private Microsoft.Win32.SafeHandles.SafeFileHandle? sectionAnchor;
         private bool haveFrame;
         private long lastReopenAttempt;
+        private long lastSectionAttempt;
         private long sampleCount;
         private long lastRingFrameCounter;
         private long distinctFrames;
@@ -54,6 +61,39 @@ namespace VL.Video.VirtualCamera.VCamSource
                     VCamProtocol.DefaultAllocatorSampleCount);
             }
             staging = new byte[Config.Width * Config.Height * VCamProtocol.BytesPerPixel];
+            sectionName = VCamProtocol.SectionName(Config.Width, Config.Height,
+                VCamProtocol.ResolveSectionPrefix());
+
+            // Activation happens because a writer started the camera, so the section
+            // is wanted right away; without a live writer (a consumer probing while
+            // vvvv is down) nothing is created
+            if (this.reader is not null && !this.reader.IsStale(StaleAfter))
+                TryAttachSection();
+        }
+
+        /// <summary>
+        /// Open first, then create: tries to open the frame section, and only when
+        /// it does not exist asks <see cref="SectionFactory"/> to create it (which
+        /// only the Frame Server instance is permitted to). Throttled to one
+        /// attempt per reopen interval.
+        /// </summary>
+        private void TryAttachSection()
+        {
+            if (section is not null)
+                return;
+            var now = DateTime.UtcNow.Ticks;
+            if (lastSectionAttempt != 0 && now - lastSectionAttempt < ReopenIntervalTicks)
+                return;
+            lastSectionAttempt = now;
+
+            section = VCamFrameSection.TryOpen(sectionName, Config.Width, Config.Height, writable: false);
+            if (section is null)
+            {
+                sectionAnchor ??= SectionFactory.TryEnsureSection(sectionName,
+                    VCamProtocol.SectionSize(Config.Width, Config.Height));
+                if (sectionAnchor is not null)
+                    section = VCamFrameSection.TryOpen(sectionName, Config.Width, Config.Height, writable: false);
+            }
         }
 
         /// <summary>Fills the allocator provided sample with the current frame.</summary>
@@ -116,7 +156,8 @@ namespace VL.Video.VirtualCamera.VCamSource
                 buffer->GetMaxLength(&maxLength);
                 buffer->GetCurrentLength(&currentLength);
                 var cadence = CadenceStats?.ConsumeReport();
-                EventTrace.Info($"sample:{sampleCount} subtype:{subtype:B} buffer:{kind} pitch:{pitch} max:{maxLength} cur:{currentLength} haveFrame:{haveFrame} distinct:{distinctFrames} repeats:{repeatedFrames} {cadence}");
+                var sectionState = section is null ? "detached" : $"gen:{section.WriterGeneration}";
+                EventTrace.Info($"sample:{sampleCount} subtype:{subtype:B} buffer:{kind} pitch:{pitch} max:{maxLength} cur:{currentLength} haveFrame:{haveFrame} section:{sectionState} distinct:{distinctFrames} repeats:{repeatedFrames} {cadence}");
                 distinctFrames = 0;
                 repeatedFrames = 0;
             }
@@ -138,17 +179,16 @@ namespace VL.Video.VirtualCamera.VCamSource
 
                 if (!VCamRingBufferReader.TryOpen(out reader))
                     return;
-                // Only accept a buffer that matches the advertised camera format,
-                // a mismatch means the writer was recreated with a different size
-                // and a new media source activation will pick it up
+                // Only accept a configuration that matches the advertised camera
+                // format, a mismatch means the writer restarted with a different
+                // size and a new media source activation will pick it up
                 if (reader!.Width != Config.Width || reader.Height != Config.Height)
                 {
                     reader.Dispose();
                     return;
                 }
-                // Freshness gate: a dead file must not be held open, that would keep
-                // a mapping alive for a full reopen cycle per probe and block the
-                // writer from recreating the file at a different size
+                // Freshness gate: a dead configuration must not be treated as a
+                // returned writer, keep showing black until a live one appears
                 if (reader.IsStale(StaleAfter))
                 {
                     reader.Dispose();
@@ -161,18 +201,28 @@ namespace VL.Video.VirtualCamera.VCamSource
             {
                 if (reader.IsStale(StaleAfter))
                 {
-                    // The writer is gone. Release the mapping so it can recreate the
-                    // file (truncation is blocked while any mapping exists), show
-                    // black and probe for a returning writer via the reopen loop
+                    // The writer is gone. Show black, release the configuration
+                    // mapping and the section (the section survives as long as any
+                    // consumer holds it; a returning writer sanitizes it on attach)
+                    // and probe for a returning writer via the reopen loop
                     this.reader = null;
                     reader.Dispose();
+                    section?.Dispose();
+                    section = null;
+                    sectionAnchor?.Dispose();
+                    sectionAnchor = null;
                     lastReopenAttempt = DateTime.UtcNow.Ticks;
+                    lastSectionAttempt = 0;
                     haveFrame = false;
                     Array.Clear(staging);
                     return;
                 }
 
-                if (reader.TryReadLatest(staging, out var frameCounter))
+                // The writer is alive; make sure the frame section is there (the
+                // Frame Server instance creates it, consumer instances open it)
+                TryAttachSection();
+
+                if (section is not null && section.TryReadLatest(staging, out var frameCounter))
                 {
                     haveFrame = true;
                     if (frameCounter != lastRingFrameCounter)
@@ -196,6 +246,9 @@ namespace VL.Video.VirtualCamera.VCamSource
                 EventTrace.Error(e.ToString());
                 this.reader = null;
                 reader.Dispose();
+                section?.Dispose();
+                section = null;
+                lastSectionAttempt = 0;
                 haveFrame = false;
                 Array.Clear(staging);
             }
@@ -350,6 +403,10 @@ namespace VL.Video.VirtualCamera.VCamSource
 
             reader?.Dispose();
             reader = null;
+            section?.Dispose();
+            section = null;
+            sectionAnchor?.Dispose();
+            sectionAnchor = null;
         }
     }
 }

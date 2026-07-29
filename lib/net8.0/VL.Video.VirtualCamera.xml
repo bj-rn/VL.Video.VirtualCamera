@@ -281,16 +281,21 @@
         </member>
         <member name="T:VL.Video.VirtualCamera.VCamProtocol">
              <summary>
-             Constants and the on disk layout of the shared frame buffer file used to move
-             video frames from the vvvv process to the virtual camera media source, which
+             Constants and the layout of the shared frame buffer used to move video
+             frames from the vvvv process to the virtual camera media source, which
              runs inside the Windows Frame Server service and inside consuming apps.
             
-             The file consists of a fixed size header followed by <see cref="F:VL.Video.VirtualCamera.VCamProtocol.SlotCount"/>
-             frame slots. The writer publishes frames with a per slot sequence number
-             (seqlock): the sequence is odd while the slot is being written and even once
-             the slot content is complete. Readers copy a slot and re-check its sequence
-             number to detect torn reads. No cross process kernel objects are needed, the
-             reader simply polls on its own cadence (the Frame Server calls RequestSample).
+             Version 2 splits the buffer in two parts. A small fixed size FILE carries
+             the configuration (size, frame rate, allocator depth), the writer
+             heartbeat and the single writer exclusivity (FileShare.Read). The frame
+             SLOTS and all runtime seqlock state live in a named pagefile backed
+             SECTION, so publishing frames dirties no file system pages (no disk
+             writeback, no SSD wear). The writer publishes frames with a per slot
+             sequence number (seqlock): the sequence is odd while the slot is being
+             written and even once the slot content is complete. Readers copy a slot
+             and re-check its sequence number to detect torn reads. No cross process
+             synchronization objects are needed, the reader simply polls on its own
+             cadence (the Frame Server calls RequestSample).
             
              All multi byte fields are little endian, written and read on x64 Windows only.
              </summary>
@@ -299,7 +304,8 @@
             <summary>'VVCM' as little endian uint, identifies the file format.</summary>
         </member>
         <member name="F:VL.Video.VirtualCamera.VCamProtocol.Version">
-            <summary>Protocol version, bump on any layout change.</summary>
+            <summary>Protocol version, bump on any layout change. Version 2 moved
+            the frame slots from the file into the pagefile backed section.</summary>
         </member>
         <member name="F:VL.Video.VirtualCamera.VCamProtocol.SourceClsid">
             <summary>
@@ -329,7 +335,12 @@
             newer one.</summary>
         </member>
         <member name="F:VL.Video.VirtualCamera.VCamProtocol.HeaderSize">
-            <summary>Reserved size of the header block at the start of the file.</summary>
+            <summary>Reserved size of the header block at the start of the file.
+            Since version 2 this is also the TOTAL file size: the file holds only
+            configuration, heartbeat and exclusivity, never frame data. The file
+            is rewritten in place on configuration changes and never truncated or
+            grown, so reader mappings can never block a writer (the
+            ERROR_USER_MAPPED_FILE resize conflict of version 1 is gone).</summary>
         </member>
         <member name="F:VL.Video.VirtualCamera.VCamProtocol.PixelFormatBgra8">
             <summary>The only pixel format of version 1: 8 bit BGRA, top down rows.</summary>
@@ -411,6 +422,13 @@
         <member name="M:VL.Video.VirtualCamera.VCamProtocol.SectionSize(System.Int32,System.Int32)">
             <summary>Total size in bytes of the frame section for the given output size.</summary>
         </member>
+        <member name="M:VL.Video.VirtualCamera.VCamProtocol.ResolveSectionPrefix">
+            <summary>
+            The kernel namespace prefix to use for the frame section: the global
+            namespace in production, the session local namespace when
+            <see cref="F:VL.Video.VirtualCamera.VCamProtocol.LocalSectionEnvironmentVariable"/> is set to "1".
+            </summary>
+        </member>
         <member name="P:VL.Video.VirtualCamera.VCamProtocol.DataDirectory">
             <summary>
             Directory holding the shared frame buffer file. ProgramData is used because
@@ -423,10 +441,12 @@
         </member>
         <member name="T:VL.Video.VirtualCamera.VCamRingBufferReader">
              <summary>
-             Reader side of the shared frame buffer, used by the media source inside the
-             Frame Server service and consuming apps. Opens the file read only, validates
-             the header and copies the latest published frame slot with torn read detection
-             (seqlock, see <see cref="T:VL.Video.VirtualCamera.VCamProtocol"/>).
+             Reader side of the shared configuration file, used by the media source
+             inside the Frame Server service and consuming apps. Opens the file read
+             only, validates the header and exposes the camera configuration and the
+             writer heartbeat. The frames themselves are read from the pagefile backed
+             section (see <see cref="T:VL.Video.VirtualCamera.VCamFrameSection"/>), whose name derives from the
+             dimensions found here.
             
              Only BCL types are used and the code is NativeAOT safe.
              </summary>
@@ -440,24 +460,14 @@
         </member>
         <member name="M:VL.Video.VirtualCamera.VCamRingBufferReader.TryOpen(VL.Video.VirtualCamera.VCamRingBufferReader@,System.String)">
             <summary>
-            Tries to open and validate the shared frame buffer file. Returns false when
-            the file does not exist, cannot be opened or its header is not a valid
-            version 1 header.
+            Tries to open and validate the shared configuration file. Returns false
+            when the file does not exist, cannot be opened or its header is not a
+            valid version 2 header (including the moment a writer rewrites the
+            header in place, during which the magic is cleared).
             </summary>
             <param name="reader">The opened reader on success, null otherwise.</param>
             <param name="path">Override of the file path, used by tests. Defaults to
             <see cref="P:VL.Video.VirtualCamera.VCamProtocol.FramesFilePath"/>.</param>
-        </member>
-        <member name="M:VL.Video.VirtualCamera.VCamRingBufferReader.TryReadLatest(System.Span{System.Byte},System.Int64@)">
-            <summary>
-            Copies the latest published frame into <paramref name="destination"/>,
-            which must be at least <see cref="P:VL.Video.VirtualCamera.VCamRingBufferReader.SlotSizeInBytes"/> long. Returns false
-            when no frame has been published yet or when every retry hit a concurrent
-            write (torn read).
-            </summary>
-            <param name="destination">Target buffer for the BGRA frame data.</param>
-            <param name="frameCounter">Total number of frames published by the writer
-            at the time of the read, usable to detect new frames.</param>
         </member>
         <member name="M:VL.Video.VirtualCamera.VCamRingBufferReader.IsStale(System.TimeSpan)">
             <summary>
@@ -467,31 +477,31 @@
         </member>
         <member name="T:VL.Video.VirtualCamera.VCamRingBufferWriter">
              <summary>
-             Writer side of the shared frame buffer, used by the vvvv process. Opens or
-             creates the file, initializes the header and then publishes BGRA frames into
-             the slot ring using the seqlock protocol described in <see cref="T:VL.Video.VirtualCamera.VCamProtocol"/>.
+             Writer side of the shared frame buffer, used by the vvvv process. Owns the
+             small configuration file (see <see cref="T:VL.Video.VirtualCamera.VCamProtocol"/>): opens or creates
+             it, rewrites the header in place and refreshes the writer heartbeat. The
+             file is opened with FileShare.Read so a second writer (a second vvvv
+             instance) fails with a sharing violation while readers can always attach.
             
-             A file whose header matches the requested format is reused in place without
-             truncation, so reader mappings from a previous writer generation survive and
-             recover instantly; recreation (format change) requires all readers to have
-             released their mappings first. The file is opened with FileShare.Read so a
-             second writer (a second vvvv instance) fails with a sharing violation while
-             readers can always attach.
+             The frames themselves go into the pagefile backed section created by the
+             media source. The section appears when the camera pipeline activates the
+             source, so <see cref="M:VL.Video.VirtualCamera.VCamRingBufferWriter.TryAttachSection"/> is retried until it succeeds;
+             frames arriving earlier are dropped by the caller.
              </summary>
         </member>
-        <member name="M:VL.Video.VirtualCamera.VCamRingBufferWriter.Create(System.Int32,System.Int32,System.Int32,System.Int32,System.String,System.Int32)">
+        <member name="P:VL.Video.VirtualCamera.VCamRingBufferWriter.SectionName">
+            <summary>Name of the frame section this writer attaches to, derived from
+            the output size (and the local test mode environment variable).</summary>
+        </member>
+        <member name="M:VL.Video.VirtualCamera.VCamRingBufferWriter.Create(System.Int32,System.Int32,System.Int32,System.Int32,System.String,System.Int32,System.String)">
             <summary>
-            Opens or creates the frame buffer file. When a file with a matching header
-            (same size and format) already exists it is reused in place WITHOUT
-            truncation, so readers that still hold a mapping from a previous writer
-            generation stay attached and recover instantly. Only when no reusable file
-            exists is the file recreated, which requires that no process holds a
-            mapping anymore (truncating a user mapped file fails with
-            ERROR_USER_MAPPED_FILE until all readers released it).
+            Opens or creates the configuration file and rewrites its header in place
+            with the requested format (magic cleared first, published last, so a
+            reader never sees a half written header as valid). The file has a fixed
+            size and is never truncated, reader mappings can never block this.
             Width and height are clamped to even values (required by NV12 conversion
             later in the pipeline). Throws IOException with ERROR_SHARING_VIOLATION
-            when another writer holds the file and with ERROR_USER_MAPPED_FILE when
-            recreation is blocked by reader mappings.
+            when another writer holds the file.
             </summary>
             <param name="width">Camera output width in pixels.</param>
             <param name="height">Camera output height in pixels.</param>
@@ -501,30 +511,15 @@
             <see cref="P:VL.Video.VirtualCamera.VCamProtocol.FramesFilePath"/>.</param>
             <param name="allocatorSampleCount">Requested sample allocator depth of the
             camera stream, clamped to the protocol range.</param>
-        </member>
-        <member name="M:VL.Video.VirtualCamera.VCamRingBufferWriter.TryOpenExisting(System.String,System.Int32,System.Int32,System.Int32,System.Int32,System.Int32,System.Int64)">
-            <summary>
-            Tries to reuse an existing frame buffer file of the exact same format.
-            Returns null when the file is missing or its header does not match, in
-            which case the caller recreates the file. A sharing violation (another
-            live writer) propagates as IOException.
-            </summary>
-        </member>
-        <member name="M:VL.Video.VirtualCamera.VCamRingBufferWriter.HeaderMatches(System.IO.MemoryMappedFiles.MemoryMappedViewAccessor,System.Int32,System.Int32)">
-            <summary>
-            Validates the complete header of an existing file. The length check alone
-            is not sufficient, transposed dimensions produce the same total size.
-            </summary>
+            <param name="sectionName">Override of the frame section name, used by
+            tests. Defaults to the protocol name for the clamped output size.</param>
         </member>
         <member name="M:VL.Video.VirtualCamera.VCamRingBufferWriter.TryMarkTemporary(System.String)">
             <summary>
-            Marks the frame file temporary. The temporary attribute tells the system
-            to avoid writing the data to disk while memory suffices, which matters
-            because the ring dirties hundreds of megabytes of mapped pages per second
-            at high resolutions and disk writeback can throttle the writing thread.
-            How far the hint reaches into the mapped page writer is not clearly
-            documented, so the actual effect is verified empirically with Resource
-            Monitor (disk writes to this file). Best effort only.
+            Marks the configuration file temporary, which tells the system to avoid
+            writing its pages to disk while memory suffices. Since version 2 only
+            the heartbeat page is dirtied, so this is a minor optimization.
+            Best effort only.
             </summary>
         </member>
         <member name="M:VL.Video.VirtualCamera.VCamRingBufferWriter.TryGrantEveryoneReadAccess(System.IO.FileStream)">
@@ -534,25 +529,38 @@
             ACL of ProgramData usually suffices.
             </summary>
         </member>
-        <member name="M:VL.Video.VirtualCamera.VCamRingBufferWriter.ReinitializeHeader">
+        <member name="M:VL.Video.VirtualCamera.VCamRingBufferWriter.WriteHeader">
             <summary>
-            Takes over an existing file whose header was validated, while readers may
-            still hold live mappings on it. The slot ring is sanitized for the new
-            writer generation (see <see cref="M:VL.Video.VirtualCamera.VCamSlotRing.SanitizeForNewWriter"/>)
-            and the frame counter continues monotonically from the previous one.
+            Rewrites the header in place. The magic is cleared first and published
+            last, so a reader that samples the header mid rewrite rejects it and
+            retries instead of acting on a half written configuration.
+            </summary>
+        </member>
+        <member name="P:VL.Video.VirtualCamera.VCamRingBufferWriter.SectionAttached">
+            <summary>True once the frame section is attached and frames can be written.</summary>
+        </member>
+        <member name="M:VL.Video.VirtualCamera.VCamRingBufferWriter.TryAttachSection">
+            <summary>
+            Tries to attach to the frame section created by the media source. The
+            section appears when the camera pipeline activates the source, so this
+            is retried until it succeeds; returns true once attached. On attach the
+            section is taken over as the writer (see
+            <see cref="M:VL.Video.VirtualCamera.VCamFrameSection.AttachAsWriter"/>).
             </summary>
         </member>
         <member name="M:VL.Video.VirtualCamera.VCamRingBufferWriter.BeginWriteSlot">
             <summary>
-            Starts writing the next frame. Returns the destination span of exactly
-            <see cref="P:VL.Video.VirtualCamera.VCamRingBufferWriter.SlotSizeInBytes"/> bytes (BGRA, top down, no row padding).
-            Must be paired with <see cref="M:VL.Video.VirtualCamera.VCamRingBufferWriter.EndWriteSlot"/>.
+            Starts writing the next frame into the attached section. Returns the
+            destination span of exactly <see cref="P:VL.Video.VirtualCamera.VCamRingBufferWriter.SlotSizeInBytes"/> bytes (BGRA,
+            top down, no row padding). Must be paired with <see cref="M:VL.Video.VirtualCamera.VCamRingBufferWriter.EndWriteSlot"/>.
+            Throws InvalidOperationException when the section is not attached yet,
+            check <see cref="P:VL.Video.VirtualCamera.VCamRingBufferWriter.SectionAttached"/> first.
             </summary>
         </member>
         <member name="M:VL.Video.VirtualCamera.VCamRingBufferWriter.EndWriteSlot">
             <summary>
-            Completes the frame started with <see cref="M:VL.Video.VirtualCamera.VCamRingBufferWriter.BeginWriteSlot"/> and publishes
-            it as the latest slot.
+            Completes the frame started with <see cref="M:VL.Video.VirtualCamera.VCamRingBufferWriter.BeginWriteSlot"/> and
+            publishes it as the latest slot.
             </summary>
         </member>
         <member name="M:VL.Video.VirtualCamera.VCamRingBufferWriter.Heartbeat">

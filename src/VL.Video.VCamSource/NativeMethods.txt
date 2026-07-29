@@ -51,3 +51,6 @@ MFSampleExtension_Discontinuity
 EventRegister
 EventUnregister
 EventWriteString
+CreateFileMapping
+ConvertStringSecurityDescriptorToSecurityDescriptor
+LocalFree

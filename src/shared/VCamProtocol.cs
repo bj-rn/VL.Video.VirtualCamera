@@ -5,16 +5,21 @@ using System.IO;
 namespace VL.Video.VirtualCamera
 {
     /// <summary>
-    /// Constants and the on disk layout of the shared frame buffer file used to move
-    /// video frames from the vvvv process to the virtual camera media source, which
+    /// Constants and the layout of the shared frame buffer used to move video
+    /// frames from the vvvv process to the virtual camera media source, which
     /// runs inside the Windows Frame Server service and inside consuming apps.
     ///
-    /// The file consists of a fixed size header followed by <see cref="SlotCount"/>
-    /// frame slots. The writer publishes frames with a per slot sequence number
-    /// (seqlock): the sequence is odd while the slot is being written and even once
-    /// the slot content is complete. Readers copy a slot and re-check its sequence
-    /// number to detect torn reads. No cross process kernel objects are needed, the
-    /// reader simply polls on its own cadence (the Frame Server calls RequestSample).
+    /// Version 2 splits the buffer in two parts. A small fixed size FILE carries
+    /// the configuration (size, frame rate, allocator depth), the writer
+    /// heartbeat and the single writer exclusivity (FileShare.Read). The frame
+    /// SLOTS and all runtime seqlock state live in a named pagefile backed
+    /// SECTION, so publishing frames dirties no file system pages (no disk
+    /// writeback, no SSD wear). The writer publishes frames with a per slot
+    /// sequence number (seqlock): the sequence is odd while the slot is being
+    /// written and even once the slot content is complete. Readers copy a slot
+    /// and re-check its sequence number to detect torn reads. No cross process
+    /// synchronization objects are needed, the reader simply polls on its own
+    /// cadence (the Frame Server calls RequestSample).
     ///
     /// All multi byte fields are little endian, written and read on x64 Windows only.
     /// </summary>
@@ -23,8 +28,9 @@ namespace VL.Video.VirtualCamera
         /// <summary>'VVCM' as little endian uint, identifies the file format.</summary>
         public const uint Magic = 0x4D435656;
 
-        /// <summary>Protocol version, bump on any layout change.</summary>
-        public const uint Version = 1;
+        /// <summary>Protocol version, bump on any layout change. Version 2 moved
+        /// the frame slots from the file into the pagefile backed section.</summary>
+        public const uint Version = 2;
 
         /// <summary>
         /// CLSID under which the media source COM class is registered (HKLM). The
@@ -53,7 +59,12 @@ namespace VL.Video.VirtualCamera
         /// newer one.</summary>
         public const int SlotCount = 3;
 
-        /// <summary>Reserved size of the header block at the start of the file.</summary>
+        /// <summary>Reserved size of the header block at the start of the file.
+        /// Since version 2 this is also the TOTAL file size: the file holds only
+        /// configuration, heartbeat and exclusivity, never frame data. The file
+        /// is rewritten in place on configuration changes and never truncated or
+        /// grown, so reader mappings can never block a writer (the
+        /// ERROR_USER_MAPPED_FILE resize conflict of version 1 is gone).</summary>
         public const int HeaderSize = 4096;
 
         /// <summary>The only pixel format of version 1: 8 bit BGRA, top down rows.</summary>
@@ -75,8 +86,9 @@ namespace VL.Video.VirtualCamera
         public const int OffsetSlotCount = 32;
         public const int OffsetSlotSizeInBytes = 36;
         public const int OffsetWriterHeartbeatTicks = 40;
-        public const int OffsetLatestSlot = 48;
-        public const int OffsetFrameCounter = 56;
+        // Offsets 48..191 held the runtime ring state (latest slot, frame counter,
+        // slot sequences) in version 1 and are reserved in version 2, where that
+        // state lives in the frame section.
         public const int OffsetSlotSequences = 64;
 
         /// <summary>Upper bound accepted by the reader, guards against corrupt headers.</summary>
@@ -176,6 +188,15 @@ namespace VL.Video.VirtualCamera
         /// <summary>Total size in bytes of the frame section for the given output size.</summary>
         public static long SectionSize(int width, int height) =>
             SectionHeaderSize + (long)SlotCount * width * BytesPerPixel * height;
+
+        /// <summary>
+        /// The kernel namespace prefix to use for the frame section: the global
+        /// namespace in production, the session local namespace when
+        /// <see cref="LocalSectionEnvironmentVariable"/> is set to "1".
+        /// </summary>
+        public static string ResolveSectionPrefix() =>
+            Environment.GetEnvironmentVariable(LocalSectionEnvironmentVariable) == "1"
+                ? "" : GlobalSectionPrefix;
 
         /// <summary>
         /// Directory holding the shared frame buffer file. ProgramData is used because

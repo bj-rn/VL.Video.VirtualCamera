@@ -7,10 +7,12 @@ using System.Threading;
 namespace VL.Video.VirtualCamera
 {
     /// <summary>
-    /// Reader side of the shared frame buffer, used by the media source inside the
-    /// Frame Server service and consuming apps. Opens the file read only, validates
-    /// the header and copies the latest published frame slot with torn read detection
-    /// (seqlock, see <see cref="VCamProtocol"/>).
+    /// Reader side of the shared configuration file, used by the media source
+    /// inside the Frame Server service and consuming apps. Opens the file read
+    /// only, validates the header and exposes the camera configuration and the
+    /// writer heartbeat. The frames themselves are read from the pagefile backed
+    /// section (see <see cref="VCamFrameSection"/>), whose name derives from the
+    /// dimensions found here.
     ///
     /// Only BCL types are used and the code is NativeAOT safe.
     /// </summary>
@@ -19,7 +21,6 @@ namespace VL.Video.VirtualCamera
         private readonly MemoryMappedFile file;
         private readonly MemoryMappedViewAccessor accessor;
         private readonly byte* basePointer;
-        private readonly VCamSlotRing ring;
         private bool disposed;
 
         public int Width { get; }
@@ -56,17 +57,13 @@ namespace VL.Video.VirtualCamera
             SlotCount = slotCount;
             SlotSizeInBytes = slotSizeInBytes;
             AllocatorSampleCount = allocatorSampleCount;
-
-            ring = new VCamSlotRing(basePointer,
-                VCamProtocol.OffsetLatestSlot, VCamProtocol.OffsetFrameCounter,
-                VCamProtocol.OffsetSlotSequences, VCamProtocol.HeaderSize,
-                slotCount, slotSizeInBytes);
         }
 
         /// <summary>
-        /// Tries to open and validate the shared frame buffer file. Returns false when
-        /// the file does not exist, cannot be opened or its header is not a valid
-        /// version 1 header.
+        /// Tries to open and validate the shared configuration file. Returns false
+        /// when the file does not exist, cannot be opened or its header is not a
+        /// valid version 2 header (including the moment a writer rewrites the
+        /// header in place, during which the magic is cleared).
         /// </summary>
         /// <param name="reader">The opened reader on success, null otherwise.</param>
         /// <param name="path">Override of the file path, used by tests. Defaults to
@@ -93,11 +90,11 @@ namespace VL.Video.VirtualCamera
                 file = MemoryMappedFile.CreateFromFile(stream, mapName: null, capacity: 0,
                     MemoryMappedFileAccess.Read, HandleInheritability.None, leaveOpen: false);
                 stream = null; // owned by the memory mapped file now
-                accessor = file.CreateViewAccessor(0, length, MemoryMappedFileAccess.Read);
+                accessor = file.CreateViewAccessor(0, VCamProtocol.HeaderSize, MemoryMappedFileAccess.Read);
 
                 // Validate under a balanced acquire/release: the constructor takes its
                 // own pointer reference, an unbalanced extra acquisition here would
-                // keep the view mapped after Dispose and block writer recreation
+                // keep the view mapped after Dispose
                 bool valid;
                 int width, height, fpsNumerator, fpsDenominator, stride, slotCount, slotSize, allocatorSampleCount;
                 byte* pointer = null;
@@ -127,8 +124,7 @@ namespace VL.Video.VirtualCamera
                         && fpsNumerator > 0 && fpsDenominator > 0
                         && stride == width * VCamProtocol.BytesPerPixel
                         && slotCount >= 1 && slotCount <= VCamProtocol.MaxSlotCount
-                        && slotSize == stride * height
-                        && length >= VCamProtocol.HeaderSize + (long)slotCount * slotSize;
+                        && slotSize == stride * height;
                 }
                 finally
                 {
@@ -154,21 +150,6 @@ namespace VL.Video.VirtualCamera
                 file?.Dispose();
                 stream?.Dispose();
             }
-        }
-
-        /// <summary>
-        /// Copies the latest published frame into <paramref name="destination"/>,
-        /// which must be at least <see cref="SlotSizeInBytes"/> long. Returns false
-        /// when no frame has been published yet or when every retry hit a concurrent
-        /// write (torn read).
-        /// </summary>
-        /// <param name="destination">Target buffer for the BGRA frame data.</param>
-        /// <param name="frameCounter">Total number of frames published by the writer
-        /// at the time of the read, usable to detect new frames.</param>
-        public bool TryReadLatest(Span<byte> destination, out long frameCounter)
-        {
-            ObjectDisposedException.ThrowIf(disposed, this);
-            return ring.TryReadLatest(destination, out frameCounter);
         }
 
         /// <summary>

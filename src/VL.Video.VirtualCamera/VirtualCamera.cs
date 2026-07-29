@@ -29,11 +29,13 @@ namespace VL.Video.VirtualCamera
     /// register.cmd script in the virtualcam folder of this package.
     /// </summary>
     [ProcessNode]
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     public sealed class VirtualCamera : IDisposable
     {
         private const string StatusStopped = "Stopped";
         private const string StatusRunning = "Running";
         private const long StartRetryIntervalMilliseconds = 5000;
+        private const long SectionAttachIntervalMilliseconds = 250;
         private const int E_ACCESSDENIED = unchecked((int)0x80070005);
         private const int ERROR_SHARING_VIOLATION = unchecked((int)0x80070020);
         private const int ERROR_USER_MAPPED_FILE = unchecked((int)0x800704C8);
@@ -197,9 +199,10 @@ namespace VL.Video.VirtualCamera
             }
             catch (IOException e) when (e.HResult == ERROR_USER_MAPPED_FILE)
             {
-                // Consumers (frame server, apps) still hold mappings of the previous
-                // buffer; they release once they notice the stale heartbeat, the
-                // regular retry then succeeds
+                // Only possible once, on the upgrade from protocol version 1: readers
+                // of the old (larger) file still hold mappings that block shrinking
+                // it. They release once they notice the stale heartbeat, the regular
+                // retry then succeeds. Version 2 files are never resized.
                 statusText = "Waiting for apps to release the previous frame buffer, retrying...";
                 return;
             }
@@ -278,9 +281,10 @@ namespace VL.Video.VirtualCamera
             camera = null;
             mfHandle?.Dispose();
             mfHandle = null;
-            // The frame buffer file stays on disk. The media source detects the
-            // missing heartbeat, releases its mapping, shows black and reattaches
-            // once a writer returns
+            // The configuration file stays on disk. The media source detects the
+            // missing heartbeat, shows black and releases its mappings; the frame
+            // section survives while consumers hold it and the next writer
+            // sanitizes it on attach
             writer?.Dispose();
             writer = null;
 
@@ -354,6 +358,7 @@ namespace VL.Video.VirtualCamera
         private void RunSendLoop(VCamRingBufferWriter writer)
         {
             var handles = new WaitHandle[] { workerStop!, frameAvailable! };
+            long lastSectionAttempt = 0;
             while (WaitHandle.WaitAny(handles) == 1)
             {
                 (TaskCompletionSource<Unit> tcs, IResourceHandle<VideoFrame> handle)? item;
@@ -368,6 +373,26 @@ namespace VL.Video.VirtualCamera
                 var (tcs, handle) = item.Value;
                 try
                 {
+                    // The frame section is created by the media source when the
+                    // camera pipeline activates it, moments after Start. Until the
+                    // attach succeeds frames are dropped (counted), never blocked on
+                    if (!writer.SectionAttached)
+                    {
+                        var now = Environment.TickCount64;
+                        if (now - lastSectionAttempt >= SectionAttachIntervalMilliseconds)
+                        {
+                            lastSectionAttempt = now;
+                            if (writer.TryAttachSection())
+                                statusText = StatusRunning;
+                        }
+                        if (!writer.SectionAttached)
+                        {
+                            producerStats.OnDropped();
+                            statusText = "Waiting for the camera service to create the frame section, retrying...";
+                            continue;
+                        }
+                    }
+
                     var frame = handle.Resource;
                     if (frame is not null)
                         WriteFrame(frame, writer);

@@ -3,18 +3,22 @@ using NUnit.Framework;
 namespace VL.Video.VirtualCamera.Tests;
 
 /// <summary>
-/// Unit tests for the shared frame buffer protocol (writer and reader). These run
-/// on any Windows version, no virtual camera or vvvv installation is involved.
+/// Unit tests for the shared configuration file (writer and reader) of protocol
+/// version 2 and the writer's attachment to the frame section. These run on any
+/// Windows version, no virtual camera or vvvv installation is involved. The
+/// frame transport itself is covered by <see cref="FrameSectionTests"/>.
 /// </summary>
 [TestFixture]
 public class RingBufferTests
 {
     private string _path = null!;
+    private string _sectionName = null!;
 
     [SetUp]
     public void SetUp()
     {
         _path = Path.Combine(Path.GetTempPath(), $"vlvcam-test-{Guid.NewGuid():N}.bin");
+        _sectionName = $"vlvcam-test-{Guid.NewGuid():N}";
     }
 
     [TearDown]
@@ -23,17 +27,21 @@ public class RingBufferTests
         try { File.Delete(_path); } catch { }
     }
 
+    private const int ERROR_SHARING_VIOLATION = unchecked((int)0x80070020);
+
     [Test]
-    public void RoundTrip_SingleFrame()
+    public void File_HasFixedHeaderOnlySize()
+    {
+        using (VCamRingBufferWriter.Create(1920, 1080, 60, 1, _path)) { }
+        Assert.That(new FileInfo(_path).Length, Is.EqualTo(VCamProtocol.HeaderSize),
+            "the file never contains frame data");
+    }
+
+    [Test]
+    public void ConfigRoundTrip()
     {
         using var writer = VCamRingBufferWriter.Create(64, 48, 30, 1, _path);
         Assert.That(writer.SlotSizeInBytes, Is.EqualTo(64 * 48 * 4));
-
-        var frame = new byte[writer.SlotSizeInBytes];
-        for (var i = 0; i < frame.Length; i++)
-            frame[i] = (byte)(i % 251);
-        frame.CopyTo(writer.BeginWriteSlot());
-        writer.EndWriteSlot();
 
         Assert.That(VCamRingBufferReader.TryOpen(out var reader, _path), Is.True);
         using (reader)
@@ -42,44 +50,8 @@ public class RingBufferTests
             Assert.That(reader.Height, Is.EqualTo(48));
             Assert.That(reader.FpsNumerator, Is.EqualTo(30));
             Assert.That(reader.FpsDenominator, Is.EqualTo(1));
+            Assert.That(reader.SlotCount, Is.EqualTo(VCamProtocol.SlotCount));
             Assert.That(reader.SlotSizeInBytes, Is.EqualTo(writer.SlotSizeInBytes));
-
-            var destination = new byte[reader.SlotSizeInBytes];
-            Assert.That(reader.TryReadLatest(destination, out var frameCounter), Is.True);
-            Assert.That(frameCounter, Is.EqualTo(1));
-            Assert.That(destination, Is.EqualTo(frame));
-        }
-    }
-
-    [Test]
-    public void ReaderSeesLatestFrame()
-    {
-        using var writer = VCamRingBufferWriter.Create(16, 16, 60, 1, _path);
-        for (byte value = 1; value <= 5; value++)
-        {
-            writer.BeginWriteSlot().Fill(value);
-            writer.EndWriteSlot();
-        }
-
-        Assert.That(VCamRingBufferReader.TryOpen(out var reader, _path), Is.True);
-        using (reader)
-        {
-            var destination = new byte[reader!.SlotSizeInBytes];
-            Assert.That(reader.TryReadLatest(destination, out var frameCounter), Is.True);
-            Assert.That(frameCounter, Is.EqualTo(5));
-            Assert.That(destination, Has.All.EqualTo(5));
-        }
-    }
-
-    [Test]
-    public void NoFramePublished_ReadFails()
-    {
-        using var writer = VCamRingBufferWriter.Create(16, 16, 60, 1, _path);
-        Assert.That(VCamRingBufferReader.TryOpen(out var reader, _path), Is.True);
-        using (reader)
-        {
-            var destination = new byte[reader!.SlotSizeInBytes];
-            Assert.That(reader.TryReadLatest(destination, out _), Is.False);
         }
     }
 
@@ -93,30 +65,6 @@ public class RingBufferTests
         Assert.That(writer.FpsDenominator, Is.EqualTo(VCamProtocol.DefaultFpsDenominator));
     }
 
-    private const int ERROR_SHARING_VIOLATION = unchecked((int)0x80070020);
-    private const int ERROR_USER_MAPPED_FILE = unchecked((int)0x800704C8);
-
-    /// <summary>
-    /// Windows can report ERROR_USER_MAPPED_FILE for a short moment after the last
-    /// mapping was released (the section teardown is not instantaneous). The node
-    /// absorbs this through its 5 second retry loop; tests retry briefly instead.
-    /// </summary>
-    private static VCamRingBufferWriter CreateWithRetry(int width, int height,
-        int fpsNumerator, int fpsDenominator, string path)
-    {
-        for (var attempt = 0; ; attempt++)
-        {
-            try
-            {
-                return VCamRingBufferWriter.Create(width, height, fpsNumerator, fpsDenominator, path);
-            }
-            catch (IOException e) when (e.HResult == ERROR_USER_MAPPED_FILE && attempt < 40)
-            {
-                Thread.Sleep(50);
-            }
-        }
-    }
-
     [Test]
     public void SecondWriter_FailsWithSharingViolation()
     {
@@ -126,102 +74,49 @@ public class RingBufferTests
     }
 
     [Test]
-    public void SecondWriter_AgainstReusedWriter_FailsWithSharingViolation()
+    public void SecondWriter_AgainstReusedFile_FailsWithSharingViolation()
     {
         using (VCamRingBufferWriter.Create(16, 16, 60, 1, _path)) { }
-        // This writer takes the reuse path (file exists with matching header)
+        // This writer takes the in place rewrite path (file exists at the fixed size)
         using var reused = VCamRingBufferWriter.Create(16, 16, 60, 1, _path);
         var exception = Assert.Throws<IOException>(() => VCamRingBufferWriter.Create(16, 16, 60, 1, _path));
         Assert.That(exception!.HResult, Is.EqualTo(ERROR_SHARING_VIOLATION));
     }
 
     [Test]
-    public void Reuse_SameSize_ExistingReaderMappingSeesNewFrames()
+    public void SizeChange_RewritesInPlace_WhileReaderMapped()
     {
-        var writer1 = VCamRingBufferWriter.Create(64, 48, 30, 1, _path);
-        writer1.BeginWriteSlot().Fill(1);
-        writer1.EndWriteSlot();
-
-        Assert.That(VCamRingBufferReader.TryOpen(out var reader, _path), Is.True);
-        using (reader)
+        // In version 1 a size change had to recreate the file, which readers with
+        // live mappings blocked (ERROR_USER_MAPPED_FILE). In version 2 the header
+        // is rewritten in place, so a mapped reader can never block a writer.
+        using (VCamRingBufferWriter.Create(64, 48, 30, 1, _path)) { }
+        Assert.That(VCamRingBufferReader.TryOpen(out var oldReader, _path), Is.True);
+        using (oldReader)
         {
-            var destination = new byte[reader!.SlotSizeInBytes];
-            Assert.That(reader.TryReadLatest(destination, out _), Is.True);
-            Assert.That(destination[0], Is.EqualTo(1));
+            using var writer = VCamRingBufferWriter.Create(128, 96, 60, 1, _path);
+            Assert.That(writer.Width, Is.EqualTo(128));
 
-            // Writer generation change while the reader keeps its mapping
-            writer1.Dispose();
-            using var writer2 = VCamRingBufferWriter.Create(64, 48, 30, 1, _path);
-            writer2.BeginWriteSlot().Fill(2);
-            writer2.EndWriteSlot();
-
-            Assert.That(reader.TryReadLatest(destination, out var frameCounter), Is.True);
-            Assert.That(destination[0], Is.EqualTo(2));
-            Assert.That(frameCounter, Is.EqualTo(2), "frame counter continues across writer generations");
-        }
-    }
-
-    [Test]
-    public void Reuse_ContinuesFrameCounterMonotonically()
-    {
-        var writer1 = VCamRingBufferWriter.Create(16, 16, 60, 1, _path);
-        for (byte value = 1; value <= 5; value++)
-        {
-            writer1.BeginWriteSlot().Fill(value);
-            writer1.EndWriteSlot();
-        }
-        writer1.Dispose();
-
-        using var writer2 = VCamRingBufferWriter.Create(16, 16, 60, 1, _path);
-        writer2.BeginWriteSlot().Fill(6);
-        writer2.EndWriteSlot();
-
-        Assert.That(VCamRingBufferReader.TryOpen(out var reader, _path), Is.True);
-        using (reader)
-        {
-            var destination = new byte[reader!.SlotSizeInBytes];
-            Assert.That(reader.TryReadLatest(destination, out var frameCounter), Is.True);
-            Assert.That(frameCounter, Is.EqualTo(6));
-        }
-    }
-
-    [Test]
-    public void Reuse_SanitizesOddSequenceFromCrashedWriter()
-    {
-        var writer1 = VCamRingBufferWriter.Create(16, 16, 60, 1, _path);
-        writer1.BeginWriteSlot().Fill(1);
-        writer1.EndWriteSlot();
-        // Simulate a crash mid write: the slot sequence stays odd on disk
-        writer1.BeginWriteSlot().Fill(99);
-        writer1.Dispose();
-
-        using var writer2 = VCamRingBufferWriter.Create(16, 16, 60, 1, _path);
-
-        // Inspect the on disk header right after the reuse
-        using (var stream = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-        using (var binary = new BinaryReader(stream))
-        {
-            stream.Position = VCamProtocol.OffsetLatestSlot;
-            Assert.That(binary.ReadInt32(), Is.EqualTo(-1), "published slot is withdrawn");
-            stream.Position = VCamProtocol.OffsetSlotSequences;
-            for (var slot = 0; slot < VCamProtocol.SlotCount; slot++)
-                Assert.That(binary.ReadInt64() & 1, Is.Zero, $"slot {slot} sequence is even");
-        }
-
-        Assert.That(VCamRingBufferReader.TryOpen(out var reader, _path), Is.True);
-        using (reader)
-        {
-            var destination = new byte[reader!.SlotSizeInBytes];
-            Assert.That(reader.TryReadLatest(destination, out _), Is.False, "nothing published yet");
-
-            for (byte value = 1; value <= VCamProtocol.SlotCount + 1; value++)
+            Assert.That(VCamRingBufferReader.TryOpen(out var newReader, _path), Is.True);
+            using (newReader)
             {
-                writer2.BeginWriteSlot().Fill(value);
-                writer2.EndWriteSlot();
-                Assert.That(reader.TryReadLatest(destination, out _), Is.True);
-                Assert.That(destination, Has.All.EqualTo(value));
+                Assert.That(newReader!.Width, Is.EqualTo(128));
+                Assert.That(newReader.Height, Is.EqualTo(96));
+                Assert.That(newReader.FpsNumerator, Is.EqualTo(60));
             }
         }
+        Assert.That(new FileInfo(_path).Length, Is.EqualTo(VCamProtocol.HeaderSize));
+    }
+
+    [Test]
+    public void VersionOneFile_IsRecreatedAtTheFixedSize()
+    {
+        // A leftover file of protocol version 1 still contains frame slots and is
+        // larger than the header; the writer recreates it at the fixed size
+        File.WriteAllBytes(_path, new byte[VCamProtocol.HeaderSize + 3 * 16 * 16 * 4]);
+        using (VCamRingBufferWriter.Create(16, 16, 60, 1, _path)) { }
+        Assert.That(new FileInfo(_path).Length, Is.EqualTo(VCamProtocol.HeaderSize));
+        Assert.That(VCamRingBufferReader.TryOpen(out var reader, _path), Is.True);
+        reader!.Dispose();
     }
 
     [Test]
@@ -245,9 +140,9 @@ public class RingBufferTests
     }
 
     [Test]
-    public void AllocatorSampleCount_ZeroInOldFiles_FallsBackToDefault()
+    public void AllocatorSampleCount_Zero_FallsBackToDefault()
     {
-        // Simulate a file written before the field existed: valid header, zeroed field
+        // A zeroed field (foreign or corrupt writer) must not reach the allocator
         using (VCamRingBufferWriter.Create(16, 16, 60, 1, _path)) { }
         using (var stream = new FileStream(_path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
         {
@@ -263,7 +158,7 @@ public class RingBufferTests
     }
 
     [Test]
-    public void Reuse_UpdatesAllocatorSampleCount()
+    public void Rewrite_UpdatesAllocatorSampleCount()
     {
         using (VCamRingBufferWriter.Create(16, 16, 60, 1, _path, allocatorSampleCount: 4)) { }
         using var writer = VCamRingBufferWriter.Create(16, 16, 60, 1, _path, allocatorSampleCount: 8);
@@ -277,7 +172,7 @@ public class RingBufferTests
     }
 
     [Test]
-    public void Reuse_UpdatesFps()
+    public void Rewrite_UpdatesFps()
     {
         using (VCamRingBufferWriter.Create(16, 16, 30, 1, _path)) { }
         using var writer = VCamRingBufferWriter.Create(16, 16, 60, 1, _path);
@@ -291,57 +186,9 @@ public class RingBufferTests
     }
 
     [Test]
-    public void Reuse_RejectsHeaderMismatch_SameLength()
-    {
-        // Transposed dimensions produce the same file length but must not be reused
-        var writer1 = VCamRingBufferWriter.Create(48, 64, 30, 1, _path);
-        writer1.BeginWriteSlot().Fill(1);
-        writer1.EndWriteSlot();
-        writer1.Dispose();
-
-        // No reader holds a mapping, so the recreate path succeeds (retry absorbs
-        // the transient section teardown after writer1's own mapping was released)
-        using var writer2 = CreateWithRetry(64, 48, 30, 1, _path);
-        Assert.That(writer2.Width, Is.EqualTo(64));
-        writer2.BeginWriteSlot().Fill(2);
-        writer2.EndWriteSlot();
-
-        Assert.That(VCamRingBufferReader.TryOpen(out var reader, _path), Is.True);
-        using (reader)
-        {
-            Assert.That(reader!.Width, Is.EqualTo(64));
-            var destination = new byte[reader.SlotSizeInBytes];
-            Assert.That(reader.TryReadLatest(destination, out var frameCounter), Is.True);
-            Assert.That(frameCounter, Is.EqualTo(1), "recreate resets the frame counter");
-        }
-    }
-
-    [Test]
-    public void Recreate_DifferentSize_WhileReaderMapped_FailsWithUserMappedFile()
-    {
-        var writer1 = VCamRingBufferWriter.Create(64, 48, 30, 1, _path);
-        writer1.BeginWriteSlot().Fill(1);
-        writer1.EndWriteSlot();
-
-        Assert.That(VCamRingBufferReader.TryOpen(out var reader, _path), Is.True);
-        using (reader)
-        {
-            writer1.Dispose();
-            // A different size forces recreation, which truncates; the reader's live
-            // mapping blocks that with ERROR_USER_MAPPED_FILE
-            var exception = Assert.Throws<IOException>(() => VCamRingBufferWriter.Create(128, 96, 30, 1, _path));
-            Assert.That(exception!.HResult, Is.EqualTo(ERROR_USER_MAPPED_FILE));
-        }
-
-        // With the mapping released, recreation succeeds (after the section teardown settles)
-        using var writer2 = CreateWithRetry(128, 96, 30, 1, _path);
-        Assert.That(writer2.Width, Is.EqualTo(128));
-    }
-
-    [Test]
     public void BadMagic_IsRejected()
     {
-        File.WriteAllBytes(_path, new byte[VCamProtocol.HeaderSize + 1024]);
+        File.WriteAllBytes(_path, new byte[VCamProtocol.HeaderSize]);
         Assert.That(VCamRingBufferReader.TryOpen(out var reader, _path), Is.False);
         Assert.That(reader, Is.Null);
     }
@@ -363,9 +210,6 @@ public class RingBufferTests
     public void Staleness_TracksHeartbeat()
     {
         using var writer = VCamRingBufferWriter.Create(16, 16, 60, 1, _path);
-        writer.BeginWriteSlot().Fill(1);
-        writer.EndWriteSlot();
-
         Assert.That(VCamRingBufferReader.TryOpen(out var reader, _path), Is.True);
         using (reader)
         {
@@ -377,55 +221,37 @@ public class RingBufferTests
         }
     }
 
-    /// <summary>
-    /// Writer thread publishes frames continuously, each filled with a single byte
-    /// value. Every successful read must return a uniformly filled buffer, anything
-    /// mixed would be a torn read that the seqlock failed to detect.
-    /// </summary>
     [Test]
-    public void ConcurrentReads_AreNeverTorn()
+    public void WithoutSection_WritingIsRejected()
     {
-        using var writer = VCamRingBufferWriter.Create(128, 128, 60, 1, _path);
-        writer.BeginWriteSlot().Fill(0);
+        using var writer = VCamRingBufferWriter.Create(16, 16, 60, 1, _path, sectionName: _sectionName);
+        Assert.That(writer.SectionAttached, Is.False);
+        Assert.That(writer.TryAttachSection(), Is.False, "no media source created the section yet");
+        Assert.Throws<InvalidOperationException>(() => writer.BeginWriteSlot());
+    }
+
+    [Test]
+    public void WriterAndSection_EndToEnd()
+    {
+        // The media source creates the (zeroed) section, the writer attaches to it
+        // and takes it over, a consumer reads the frames through its own mapping
+        using var created = VCamFrameSection.CreateLocal(_sectionName, 64, 48);
+        using var writer = VCamRingBufferWriter.Create(64, 48, 30, 1, _path, sectionName: _sectionName);
+        Assert.That(writer.TryAttachSection(), Is.True);
+        Assert.That(writer.SectionAttached, Is.True);
+
+        var frame = new byte[writer.SlotSizeInBytes];
+        for (var i = 0; i < frame.Length; i++)
+            frame[i] = (byte)(i % 251);
+        frame.CopyTo(writer.BeginWriteSlot());
         writer.EndWriteSlot();
 
-        Assert.That(VCamRingBufferReader.TryOpen(out var reader, _path), Is.True);
-        using (reader)
-        {
-            using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
-            var writerTask = Task.Run(() =>
-            {
-                byte value = 0;
-                while (!stop.IsCancellationRequested)
-                {
-                    writer.BeginWriteSlot().Fill(value);
-                    writer.EndWriteSlot();
-                    value++;
-                }
-            });
-
-            long successfulReads = 0, tornReads = 0;
-            var destination = new byte[reader!.SlotSizeInBytes];
-            while (!stop.IsCancellationRequested)
-            {
-                if (reader.TryReadLatest(destination, out _))
-                {
-                    successfulReads++;
-                    var first = destination[0];
-                    foreach (var b in destination)
-                    {
-                        if (b != first)
-                        {
-                            tornReads++;
-                            break;
-                        }
-                    }
-                }
-            }
-            writerTask.Wait();
-
-            Assert.That(successfulReads, Is.GreaterThan(0));
-            Assert.That(tornReads, Is.Zero);
-        }
+        using var consumer = VCamFrameSection.TryOpen(_sectionName, 64, 48, writable: false);
+        Assert.That(consumer, Is.Not.Null);
+        var destination = new byte[consumer!.SlotSizeInBytes];
+        Assert.That(consumer.TryReadLatest(destination, out var frameCounter), Is.True);
+        Assert.That(frameCounter, Is.EqualTo(1));
+        Assert.That(destination, Is.EqualTo(frame));
+        Assert.That(consumer.WriterGeneration, Is.EqualTo(1));
     }
 }
