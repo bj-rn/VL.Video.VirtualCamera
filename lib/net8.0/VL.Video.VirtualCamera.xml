@@ -110,12 +110,12 @@
             <param name="enabled">Turns the virtual camera on or off. While off the camera is removed from the system.</param>
             <param name="diagnostics">Producer side performance counters, refreshed about
             once per second: frames arriving from the video stream (in), frames written
-            into the shared buffer (written), frames replaced by newer ones before being
-            written (dropped), time the pushing thread spent inside the handoff
-            (block avg/max, high values mean the camera slows the render loop down),
-            duration of the buffer writes (write avg/max, high values point at memory or
-            disk pressure on the shared buffer) and whether source frames were contiguous
-            (c) or needed a flattening copy (f).</param>
+            into the shared frame section (written), frames replaced by newer ones or
+            dropped while waiting for the section (dropped), time the pushing thread
+            spent inside the handoff (block avg/max, high values mean the camera slows
+            the render loop down), duration of the section writes (write avg/max, plain
+            memory copies that point at memory pressure when high) and whether source
+            frames were contiguous (c) or needed a flattening copy (f).</param>
         </member>
         <member name="M:VL.Video.VirtualCamera.VirtualCamera.SendAsync(VL.Lib.Basics.Resources.IResourceProvider{VL.Lib.Basics.Video.VideoFrame})">
             <summary>

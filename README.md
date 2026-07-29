@@ -61,7 +61,7 @@ is:
 | Enabled | Boolean | True | Turns the camera on or off. While off the camera is removed from the system. |
 | Is Running | Boolean | | True while the camera is up and available to other apps. |
 | Status | String | | Human readable state, shows registration and startup errors with instructions. |
-| Diagnostics | String (optional) | | Producer side counters, refreshed once per second: frames in/written/dropped per second, handoff block time (high values slow the render loop), buffer write duration (high values point at memory or disk pressure) and contiguous vs copied source frames. |
+| Diagnostics | String (optional) | | Producer side counters, refreshed once per second: frames in/written/dropped per second, handoff block time (high values slow the render loop), frame section write duration (plain memory copies, high values point at memory pressure) and contiguous vs copied source frames. |
 
 Changing Size, Fps or Friendly Name restarts the camera; consuming apps
 reconnect automatically. Supported input pixel formats are the 8 bit BGRA and
@@ -73,22 +73,41 @@ textures and images.
 A Windows virtual camera has two halves:
 
 1. The **control side** runs inside vvvv: the `VirtualCamera` node calls
-   `MFCreateVirtualCamera` and writes every incoming frame into a shared memory
-   ring buffer backed by a file under `%ProgramData%\vvvv\VirtualCamera`.
+   `MFCreateVirtualCamera` and publishes every incoming frame into a shared
+   memory ring buffer.
 2. The **media source** is a COM DLL registered under a fixed CLSID. Windows'
    Frame Server service and every consuming app load this DLL into their own
    processes and pull frames from it. The DLL reads the newest frame from the
    shared ring buffer, converts it to the negotiated format (RGB32 or NV12) and
    hands it to the pipeline.
 
-The ring buffer uses a per slot sequence counter (seqlock) so readers detect
-torn reads without any cross process locks. A writer heartbeat tells the media
-source when the vvvv process is gone, in which case it serves black frames
-until the producer returns. The media source is published with NativeAOT, so it
-is a single self contained native DLL that does not load the .NET runtime into
-the Frame Server or consuming apps. NV12 output is produced in BT.601 limited
-range, the interpretation every consumer applies to NV12 without explicit range
-metadata and what hardware webcams deliver.
+The shared buffer itself has two parts (protocol version 2):
+
+- A small **configuration file** (4 KB, under `%ProgramData%\vvvv\VirtualCamera`)
+  carries the camera format, the writer heartbeat and the single writer
+  exclusivity: a second vvvv instance cannot open it. It has a fixed size and is
+  rewritten in place on format changes, so reader mappings can never block the
+  writer. Only the heartbeat page is ever dirtied, disk writes are negligible.
+- A **pagefile backed section** (`Global\vvvv-vcam0-v2-{width}x{height}`) holds
+  the frame slots and the seqlock state. Because the memory has no file behind
+  it, publishing frames causes no disk writeback at all; at 1080p60 the
+  version 1 file based ring dirtied around 500 MB/s of file pages, which wore
+  the SSD and could throttle the writing thread. The section is created by the
+  media source inside the Frame Server service (session 0, where creating
+  Global objects needs no privilege) with a DACL that lets the vvvv node write
+  and everyone including sandboxed consumers (AppContainer, LPAC) read. The
+  node simply opens the section once the camera has started, dropping frames
+  until it appears; a size change addresses a differently named section, so
+  stale consumers can never misinterpret the memory.
+
+The ring uses a per slot sequence counter (seqlock) so readers detect torn
+reads without any cross process locks. The writer heartbeat in the file tells
+the media source when the vvvv process is gone, in which case it serves black
+frames until the producer returns. The media source is published with
+NativeAOT, so it is a single self contained native DLL that does not load the
+.NET runtime into the Frame Server or consuming apps. NV12 output is produced
+in BT.601 limited range, the interpretation every consumer applies to NV12
+without explicit range metadata and what hardware webcams deliver.
 
 ## Frame timing and the clock beat
 
@@ -148,11 +167,20 @@ most common ones:
 
 - **"Media source not registered"**: run `virtualcam\register.cmd` as
   administrator.
+- **After updating the package the camera stays black and the Status pin shows
+  "Waiting for the camera service to create the frame section"**: the
+  registered media source DLL is older than the node and still speaks protocol
+  version 1. Re-run `virtualcam\register.cmd` as administrator so the
+  registered DLL matches the package.
 - **"Access denied starting the virtual camera"**: the registered DLL is not
   readable by the Frame Server service. Re-run `register.cmd`, it installs the
   DLL to ProgramData with read access for Everyone.
 - **"Virtual camera frame buffer is in use by another instance"**: another vvvv
   instance already runs a virtual camera. Only one camera instance is supported.
+- **"Waiting for apps to release the previous frame buffer"**: only possible
+  once, right after updating from a version 1 package: consumers still hold
+  mappings of the old, larger buffer file. They release within a few seconds
+  and the camera starts on the next retry.
 - **"Virtual camera requires Windows 11"**: the API is not available on this
   Windows version.
 - **Camera shows black in the consuming app**: the patch is stopped, Enabled is
@@ -176,7 +204,7 @@ src/
   VL.Video.VirtualCamera/        the vvvv facing assembly (VirtualCamera node), builds to lib/net8.0
   VL.Video.VCamSource/           the media source COM DLL (NativeAOT, no VL dependency)
   VL.Video.VirtualCamera.Tests/  NUnit tests, see Testing
-  shared/                        ring buffer protocol, compiled into both assemblies and the tests
+  shared/                        shared buffer protocol (file, frame section, seqlock, color conversion), compiled into both assemblies and the tests
 virtualcam/                      registration scripts, the published media source DLL lands here
 help/                            help patches
 deployment/                      nuspec for publishing
@@ -213,11 +241,14 @@ side of the media source uses .NET 8 source generated COM
 dotnet test src\VL.Video.VirtualCamera.Tests
 ```
 
-Two groups of tests, both run on Windows 10 or 11 without registering anything:
+Three groups of tests, all run on Windows 10 or 11 without registering anything:
 
-1. **RingBufferTests**: unit tests of the shared memory protocol, including a
-   torn read hammer test for the seqlock.
-2. **PackageTests**: headless compile checks via VL.TestFramework. The main
+1. **RingBufferTests**: unit tests of the configuration file protocol (in place
+   rewrite, exclusivity, staleness) and the writer's section attachment.
+2. **FrameSectionTests**: unit tests of the pagefile backed frame section,
+   including a torn read hammer test for the seqlock. They use session local
+   section names, so no privilege or Frame Server is involved.
+3. **PackageTests**: headless compile checks via VL.TestFramework. The main
    document and every help patch are compiled against a real vvvv installation
    (default `D:\vvvv\vvvv_gamma_7.4-win-x64`, override with the `VVVV_DIR`
    environment variable). This validates the node import, all pin names and the
@@ -231,6 +262,14 @@ on any Windows version:
 ```
 dotnet run --project tools\VCamSmokeTest -c Release
 ```
+
+With the environment variable `VCAM_SECTION_LOCAL=1` the frame section moves to
+the session local namespace, which the test process is allowed to create. The
+smoke test then additionally verifies the full version 2 handshake against the
+published DLL: the media source creates the section during activation, the
+writer side attaches, publishes a frame and a consumer mapping reads it back.
+Never set this variable in production, a local section next to the real global
+one would keep the camera black.
 
 End to end verification (camera visible in apps) requires a Windows 11 machine:
 register, open the help patch, then check the feed in the Windows Camera app,
