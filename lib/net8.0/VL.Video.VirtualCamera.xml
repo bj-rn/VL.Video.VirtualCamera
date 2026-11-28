@@ -23,6 +23,19 @@
             DLL is not readable by the Frame Server service.
             </summary>
         </member>
+        <member name="T:VL.Video.VirtualCamera.PixelCopy">
+            <summary>
+            Copies a BGRA or RGBA source frame into the camera sized BGRA slot.
+            BCL only and linked into the test project.
+            </summary>
+        </member>
+        <member name="M:VL.Video.VirtualCamera.PixelCopy.Copy(System.ReadOnlySpan{System.Byte},System.Int32,System.Int32,System.Boolean,System.Int32,System.Int32,System.Span{System.Byte})">
+            <summary>
+            Copies the source frame into the camera sized destination. Fast path is a
+            straight copy, otherwise the image is scaled with nearest neighbor
+            sampling, letterboxed with black bars and swizzled to BGRA as needed.
+            </summary>
+        </member>
         <member name="T:VL.Video.VirtualCamera.ProducerStats">
             <summary>
             Accumulates producer side evidence for the node's Diagnostics pin: how many
@@ -124,13 +137,6 @@
             any blocking here would slow the whole app down). Latest wins: when the
             worker has not picked up the previous frame yet, that frame is dropped
             and replaced by the newer one.
-            </summary>
-        </member>
-        <member name="M:VL.Video.VirtualCamera.VirtualCamera.CopyPixels(System.ReadOnlySpan{System.Byte},System.Int32,System.Int32,System.Boolean,System.Int32,System.Int32,System.Span{System.Byte})">
-            <summary>
-            Copies the source frame into the camera sized destination. Fast path is a
-            straight copy, otherwise the image is scaled with nearest neighbor
-            sampling, letterboxed with black bars and swizzled to BGRA as needed.
             </summary>
         </member>
         <member name="M:VL.Video.VirtualCamera.VirtualCamera.TryGetRegisteredServerPath(System.String@)">
