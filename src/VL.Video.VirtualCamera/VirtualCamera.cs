@@ -242,6 +242,7 @@ namespace VL.Video.VirtualCamera
             {
                 IsBackground = true,
                 Name = "VirtualCamera ring writer",
+                Priority = ThreadPriority.AboveNormal,
             };
             worker = resources;
             sendThread.Start();

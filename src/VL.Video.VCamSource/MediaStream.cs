@@ -367,32 +367,52 @@ namespace VL.Video.VirtualCamera.VCamSource
         {
             var idleHandles = new WaitHandle[] { shutdownRequested, workAvailable };
             var timerHandles = new WaitHandle[] { shutdownRequested, timerWaitHandle };
-            while (true)
+
+            // Register the thread with MMCSS for a higher priority. When the
+            // registration fails, the thread runs at normal priority.
+            uint taskIndex = 0;
+            HANDLE mmcss;
+            fixed (char* taskName = "Capture")
+                mmcss = AvSetMmThreadCharacteristics(taskName, &taskIndex);
+            if ((nint)mmcss.Value == 0)
+                EventTrace.Info($"mmcss:off error:{Marshal.GetLastPInvokeError()}");
+            else
+                EventTrace.Info($"mmcss:Capture index:{taskIndex}");
+
+            try
             {
-                bool pending;
-                lock (gate)
-                    pending = pendingTokens.Count > 0;
-
-                if (!pending)
+                while (true)
                 {
-                    if (WaitHandle.WaitAny(idleHandles) == 0)
-                        return;
-                    continue;
-                }
+                    bool pending;
+                    lock (gate)
+                        pending = pendingTokens.Count > 0;
 
-                var now = MFGetSystemTime();
-                var wait = pacer.GetWaitTicks(now);
-                if (wait > 0)
-                {
-                    cadenceStats.OnWait(wait);
-                    var relativeDue = -wait;
-                    SetWaitableTimer(timerHandle, in relativeDue, 0, null, null, false);
-                    if (WaitHandle.WaitAny(timerHandles) == 0)
-                        return;
-                    continue; // re-evaluate state and remaining wait
-                }
+                    if (!pending)
+                    {
+                        if (WaitHandle.WaitAny(idleHandles) == 0)
+                            return;
+                        continue;
+                    }
 
-                DeliverPendingSample(now);
+                    var now = MFGetSystemTime();
+                    var wait = pacer.GetWaitTicks(now);
+                    if (wait > 0)
+                    {
+                        cadenceStats.OnWait(wait);
+                        var relativeDue = -wait;
+                        SetWaitableTimer(timerHandle, in relativeDue, 0, null, null, false);
+                        if (WaitHandle.WaitAny(timerHandles) == 0)
+                            return;
+                        continue; // re-evaluate state and remaining wait
+                    }
+
+                    DeliverPendingSample(now);
+                }
+            }
+            finally
+            {
+                if ((nint)mmcss.Value != 0)
+                    AvRevertMmThreadCharacteristics(mmcss);
             }
         }
 

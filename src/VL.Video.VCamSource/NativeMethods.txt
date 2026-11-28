@@ -54,3 +54,5 @@ EventWriteString
 CreateFileMapping
 ConvertStringSecurityDescriptorToSecurityDescriptor
 LocalFree
+AvSetMmThreadCharacteristics
+AvRevertMmThreadCharacteristics
