@@ -74,20 +74,28 @@ namespace VL.Video.VirtualCamera.VCamSource
 
         public int GetEvent(uint flags, nint ppEvent)
         {
+            // GetEvent can block. Call it outside the gate and keep the queue
+            // alive with an extra reference. Queue shutdown releases a waiter.
+            IMFMediaEventQueue* queue;
             lock (gate)
             {
-                var queue = this.queue;
+                queue = this.queue;
                 if (queue is null)
                     return HR.MF_E_SHUTDOWN;
-                try
-                {
-                    queue->GetEvent(flags, (IMFMediaEvent**)ppEvent);
-                    return HR.S_OK;
-                }
-                catch (Exception e)
-                {
-                    return e.HResult;
-                }
+                queue->AddRef();
+            }
+            try
+            {
+                queue->GetEvent(flags, (IMFMediaEvent**)ppEvent);
+                return HR.S_OK;
+            }
+            catch (Exception e)
+            {
+                return e.HResult;
+            }
+            finally
+            {
+                queue->Release();
             }
         }
 
