@@ -133,7 +133,7 @@ delivery interval and the buffer only keeps the latest, so one is never shown
 period of the two clocks.
 
 **How often.** The beat frequency is the difference of the two rates. Clocks
-differing by 0.1 percent produce one repeat and skip pair about every 1.7
+differing by 0.1 percent produce one repeat and skip pair about every 17
 seconds at 60 fps; clocks differing by 10 parts per million about every 28
 minutes. It is the same phenomenon as two car turn signals slowly drifting in
 and out of sync.
@@ -193,6 +193,11 @@ most common ones:
 For live tracing of the media source inside the Frame Server see
 `virtualcam/README.md` (ETW provider for WpfTraceSpy).
 
+When the delivery thread starts, the trace shows one line. The line
+`mmcss:Capture index:N` means the thread is registered with the Multimedia
+Class Scheduler Service. The line `mmcss:off error:N` means the registration
+failed. The thread then runs at normal priority.
+
 ## Development
 
 The repository follows the layout of other VL packages:
@@ -227,7 +232,7 @@ publish-vcamsource.cmd
 ```
 
 For the dev loop, launch vvvv with the repo's parent folder as package
-repository (see `.vscode/launch.json`):
+repository:
 
 ```
 vvvv.exe --package-repositories D:\_dev\_vl-libs -o VL.Video.VirtualCamera.vl
@@ -244,14 +249,35 @@ side of the media source uses .NET 8 source generated COM
 dotnet test src\VL.Video.VirtualCamera.Tests
 ```
 
-Three groups of tests, all run on Windows 10 or 11 without registering anything:
+The tests run on Windows 10 or 11 without registering anything:
 
 1. **RingBufferTests**: unit tests of the configuration file protocol (in place
    rewrite, exclusivity, staleness) and the writer's section attachment.
 2. **FrameSectionTests**: unit tests of the pagefile backed frame section,
    including a torn read hammer test for the seqlock. They use session local
-   section names, so no privilege or Frame Server is involved.
-3. **PackageTests**: headless compile checks via VL.TestFramework. The main
+   section names, so no privilege or Frame Server is involved. They also check
+   that a read of an unchanged frame is skipped and leaves the destination
+   as it is.
+3. **ColorConvertTests**: tests of the BGRA to NV12 conversion in BT.601
+   limited range. The SIMD path must give the same bytes as the scalar
+   reference. A loose 4K canary runs in Release builds only.
+4. **SamplePacerTests**: tests of the pacing of the sample delivery. They use
+   plain tick values and no real clock. They cover the fixed grid, skipped
+   slots, new grid anchors and the clamped wait.
+5. **PixelCopyTests**: tests of the copy of a source frame into the output
+   frame. The copy swaps red and blue for RGBA input, scales the frame and
+   adds black bars. The fast path must give the same bytes as the reference.
+   The test `Timing_1080p` is explicit. It prints the time for a 1920x1080
+   frame. Run it with:
+   `dotnet test -c Release src\VL.Video.VirtualCamera.Tests --filter "FullyQualifiedName~Timing_1080p"`
+6. **StartRetryTimerTests**: tests of the timer that spaces the start
+   attempts of the node. They check that the first attempt is never blocked.
+7. **ProducerStatsTests**: tests of the producer side counters. They check
+   the text of the Diagnostics pin and that the counters reset after each
+   report.
+8. **WorkerHandoverTests**: tests of the ownership handover between the node
+   and its writer thread. Exactly one side must dispose the resources.
+9. **PackageTests**: headless compile checks via VL.TestFramework. The main
    document and every help patch are compiled against a real vvvv installation
    (default `D:\vvvv\vvvv_gamma_7.4-win-x64`, override with the `VVVV_DIR`
    environment variable). This validates the node import, all pin names and the
