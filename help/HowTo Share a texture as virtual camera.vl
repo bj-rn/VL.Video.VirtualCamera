@@ -1,8 +1,8 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
-<Document xmlns:p="property" xmlns:r="reflection" Id="ueTd1O4hwF7v1qIv7vSG1n" LanguageVersion="2025.7.4" Version="0.128">
-  <NugetDependency Id="XLQMP1c03YUZviG9OJtiZ7" Location="VL.CoreLib" Version="2025.7.4" />
-  <NugetDependency Id="sPECp6jjJIXzPhPZooKHXC" Location="VL.Video.VirtualCamera" Version="0.0.0.0" />
-  <NugetDependency Id="cDtarvo0auhWhL4mQbq5ZC" Location="VL.Stride" Version="2025.7.4" />
+<Document xmlns:p="property" xmlns:r="reflection" Id="ueTd1O4hwF7v1qIv7vSG1n" LanguageVersion="2026.8.0-0439-gd54c105c77" Version="0.128">
+  <NugetDependency Id="XLQMP1c03YUZviG9OJtiZ7" Location="VL.CoreLib" />
+  <NugetDependency Id="sPECp6jjJIXzPhPZooKHXC" Location="VL.Video.VirtualCamera" />
+  <NugetDependency Id="cDtarvo0auhWhL4mQbq5ZC" Location="VL.Stride" />
   <Patch Id="mQBPU0HntAd777Cez34vBZ">
     <Canvas Id="QSvZexW9MIDQZzBzXciGfK" DefaultCategory="Main" BordersChecked="false" CanvasType="FullCategory">
       <!--
@@ -236,10 +236,11 @@
               <Choice Kind="NodeFlag" Name="Node" Fixed="true" />
               <Choice Kind="ProcessAppFlag" Name="TextureToVideoStream" />
             </p:NodeReference>
-            <Pin Id="LPUBg8nIbTUNhcrvmBBMB7" Name="Node Context" Kind="InputPin" IsHidden="true" />
             <Pin Id="35vzxOevsV9lh0eZs80UQa" Name="Input" Kind="InputPin" />
             <Pin Id="veb09ydvQAohW5at1WitFk" Name="Metadata" Kind="InputPin" />
             <Pin Id="4Uiqgg7vb0vTAHNxEgIw5z" Name="Output" Kind="OutputPin" />
+            <Pin Id="K5DOKsRw6w1QCe3pexVmYs" Name="Frame Rate N" Kind="InputPin" />
+            <Pin Id="MDpmD8mCJGmNjmxdT4HSM1" Name="Frame Rate D" Kind="InputPin" />
           </Node>
           <Node Bounds="114,658,180,19" Id="wzTYzz7TlXLAa6HIHxoVYo">
             <p:NodeReference LastCategoryFullName="Video" LastDependency="VL.Video.VirtualCamera.vl">
@@ -277,12 +278,7 @@
               <Choice Kind="TypeFlag" Name="Int2" />
             </p:TypeAnnotation>
           </Pad>
-          <Pad Id="P1sucFpUSn3MxMNHpQC5G6" Comment="Output Format" Bounds="197,303,174,15" ShowValueBox="true" isIOBox="true" Value="B8G8R8A8_UNorm_SRgb">
-            <p:TypeAnnotation LastCategoryFullName="Stride.API.Graphics" LastDependency="VL.Stride.vl">
-              <Choice Kind="TypeFlag" Name="PixelFormat" />
-            </p:TypeAnnotation>
-          </Pad>
-          <Pad Id="NBUANv2uoaPM9nxlHtbR0f" Comment="Friendly Name" Bounds="151,509,104,15" ShowValueBox="true" isIOBox="true" Value="vvvv Virtual Camera">
+          <Pad Id="NBUANv2uoaPM9nxlHtbR0f" Comment="Friendly Name" Bounds="151,509,119,15" ShowValueBox="true" isIOBox="true" Value="vvvv Virtual Camera">
             <p:TypeAnnotation LastCategoryFullName="Primitive" LastDependency="VL.CoreLib.vl">
               <Choice Kind="TypeFlag" Name="String" />
             </p:TypeAnnotation>
@@ -301,7 +297,7 @@
             <Pin Id="MywkJZ8SHYSMDADujfiWyw" Name="Extend Into Title Bar" Kind="InputPin" IsHidden="true" />
             <Pin Id="U4zOVx7FDvtPmdy4eO44n6" Name="Back Buffer Format" Kind="InputPin" IsHidden="true" />
             <Pin Id="KZljUYNT1TlOeG7oYWIO2x" Name="Input" Kind="InputPin" />
-            <Pin Id="BPCIe4FOrBBOVHnmuKq5sc" Name="Title" Kind="InputPin" />
+            <Pin Id="BPCIe4FOrBBOVHnmuKq5sc" Name="Title" Kind="InputPin" DefaultValue="Source" />
             <Pin Id="EP6uWTa4SYxQPfeYNXdGDc" Name="Clear Color" Kind="InputPin" />
             <Pin Id="DYln4izloijMnw2wpKyHjR" Name="Clear" Kind="InputPin" />
             <Pin Id="QcLGaK459WNQQnCvzYD4Da" Name="Is Premultiplied Alpha" Kind="InputPin" />
@@ -351,6 +347,149 @@
               <Choice Kind="TypeFlag" Name="PresentInterval" />
             </p:TypeAnnotation>
           </Pad>
+          <Pad Id="DRYSx8CaUo5PjTfUvByNSl" Comment="Output Format" Bounds="197,320,174,15" ShowValueBox="true" isIOBox="true" Value="B8G8R8A8_UNorm_SRgb">
+            <p:TypeAnnotation LastCategoryFullName="Stride.API.Graphics" LastDependency="VL.Stride.vl">
+              <Choice Kind="TypeFlag" Name="PixelFormat" />
+            </p:TypeAnnotation>
+          </Pad>
+          <Node Bounds="766,320,312,389" Id="JkEj2BF5jR7P9LWqFD6QVZ">
+            <p:NodeReference LastCategoryFullName="Primitive" LastDependency="VL.CoreLib.vl">
+              <Choice Kind="StatefulRegion" Name="Region (Stateful)" Fixed="true" />
+              <CategoryReference Kind="Category" Name="Primitive" />
+              <Choice Kind="ProcessAppFlag" Name="ManageProcess" />
+            </p:NodeReference>
+            <Pin Id="LZJoKwsY8w0Nieiyep3rRW" Name="Node Context" Kind="InputPin" IsHidden="true" />
+            <Pin Id="HhhJvNDfFNuPRWatSUww7U" Name="Enabled" Kind="InputPin" />
+            <Pin Id="JITQNXhcWBoPxMXvXbf4P6" Name="Lifespan" Kind="InputPin" />
+            <Patch Id="JDEmrTP9a7tPgttNXeodaH" ManuallySortedPins="true">
+              <Patch Id="JEcxrBCUV7EPG1bXzdzRNQ" Name="Create" ManuallySortedPins="true" />
+              <Patch Id="CriVeJsLVXUNVL9iwjUlyJ" Name="Update" ParticipatingElements="TAErKlP8b3eL3h8u8lA7Jw" ManuallySortedPins="true" />
+              <Patch Id="GYjWYZ0b0yWQPJfxd6Jmzh" Name="Dispose" ManuallySortedPins="true" />
+              <Node Bounds="780,448,105,19" Id="I2YU9L3eRCmPlYh8lUHE8g">
+                <p:NodeReference LastCategoryFullName="Video" LastDependency="VL.Video.vl">
+                  <Choice Kind="NodeFlag" Name="Node" Fixed="true" />
+                  <Choice Kind="ProcessAppFlag" Name="VideoIn" />
+                </p:NodeReference>
+                <Pin Id="EwdJfEqNdT7NRqMXBPtLxt" Name="Device" Kind="InputPin" />
+                <Pin Id="Bjce9FMPU12OOQWFb3coFP" Name="Preferred Size" Kind="InputPin" />
+                <Pin Id="NAZATAXKdgtMX0ucVe5nAe" Name="Preferred FPS" Kind="InputPin" />
+                <Pin Id="RMXnC3EaZiYObneCFRNWSJ" Name="Camera Controls" Kind="InputPin" />
+                <Pin Id="VVKzEr9ay3JOZnIvBtOT8E" Name="Video Controls" Kind="InputPin" />
+                <Pin Id="UNhTqw07WnaLV2lOFfd2vc" Name="Enabled" Kind="InputPin" />
+                <Pin Id="SDXXYIcYB40OBeOgT1Tn5m" Name="Output" Kind="OutputPin" />
+                <Pin Id="Oq5OHtCg1ZlLhdiBnEdAGE" Name="Actual FPS" Kind="OutputPin" />
+                <Pin Id="E0tGCeXmZUGNO5GxnPglz2" Name="Supported Formats" Kind="OutputPin" />
+              </Node>
+              <Pad Id="NKclR6suX2HMuaJb9reC0H" Comment="Device" Bounds="782,348,232,15" ShowValueBox="true" isIOBox="true" Value="vvvv Virtual Camera (Windows Virtual Camera)">
+                <p:TypeAnnotation LastCategoryFullName="Video" LastDependency="VL.Video.vl">
+                  <Choice Kind="TypeFlag" Name="VideoCaptureDeviceEnumEntry" />
+                </p:TypeAnnotation>
+              </Pad>
+              <Pad Id="LWeqTbx4XRgMlbwOXgqxQP" Comment="Preferred FPS" Bounds="822,427,35,15" ShowValueBox="true" isIOBox="true" Value="60">
+                <p:TypeAnnotation LastCategoryFullName="Primitive" LastDependency="VL.CoreLib.vl">
+                  <Choice Kind="TypeFlag" Name="Float32" />
+                </p:TypeAnnotation>
+              </Pad>
+              <Pad Id="OyhDaXH9m12M2AtNKc0n2F" Comment="Preferred Size" Bounds="802,387,35,28" ShowValueBox="true" isIOBox="true" Value="3840, 2160">
+                <p:TypeAnnotation LastCategoryFullName="Primitive" LastDependency="VL.CoreLib.vl">
+                  <Choice Kind="TypeFlag" Name="Int2" />
+                </p:TypeAnnotation>
+              </Pad>
+              <Node Bounds="780,577,119,19" Id="N1oijZHh4u4LPIwgYUKaxw">
+                <p:NodeReference LastCategoryFullName="Stride.Video" LastDependency="VL.Stride.vl">
+                  <Choice Kind="NodeFlag" Name="Node" Fixed="true" />
+                  <Choice Kind="ProcessAppFlag" Name="VideoSourceToTexture" />
+                </p:NodeReference>
+                <Pin Id="ACGJxpjR0NPLVZiy58EYfV" Name="Node Context" Kind="InputPin" IsHidden="true" />
+                <Pin Id="UvjhJyid1kIQQqXRCxC7g0" Name="Input" Kind="InputPin" />
+                <Pin Id="S42j2WTVmxNM7KdifekdgH" Name="Fallback" Kind="InputPin" />
+                <Pin Id="IwvseoQikNjLbrXRtwy8YF" Name="Prefer Push" Kind="InputPin" DefaultValue="True" />
+                <Pin Id="ERs2lyVMDqlPq0egUzPzAE" Name="Prefer Gpu" Kind="InputPin" />
+                <Pin Id="Fp6o2zOiKE5O88zKzHcFxp" Name="Output" Kind="OutputPin" />
+              </Node>
+              <Node Bounds="780,670,185,19" Id="PSiNbpyv0TOPrlk4qQe1pI">
+                <p:NodeReference LastCategoryFullName="Stride.Textures" LastDependency="VL.Stride.vl">
+                  <Choice Kind="NodeFlag" Name="Node" Fixed="true" />
+                  <Choice Kind="ProcessAppFlag" Name="TextureWindow" />
+                </p:NodeReference>
+                <Pin Id="DImNOrQ1o0WO9TlPuu1l5U" Name="Node Context" Kind="InputPin" IsHidden="true" />
+                <Pin Id="DCPId9x33vSPDqmYjh5b99" Name="Bounds" Kind="InputPin" DefaultValue="954.6667, 517.3333, 786, 432" IsHidden="true" />
+                <Pin Id="Fnp6gcpSOW7O5JBCpOljQJ" Name="Bound to Document" Kind="InputPin" IsHidden="true" />
+                <Pin Id="OzjaNBzzts2NP7WQzMyiox" Name="Dialog If Document Changed" Kind="InputPin" IsHidden="true" />
+                <Pin Id="IhvTOFUOWLQPhRdB08TVCE" Name="Save Bounds" Kind="InputPin" IsHidden="true" />
+                <Pin Id="LQcvmGCkBtYOQiA8Wo5m4z" Name="Always On Top" Kind="InputPin" IsHidden="true" />
+                <Pin Id="GnDT8pm7SZHPIxXRj98GQv" Name="Extend Into Title Bar" Kind="InputPin" IsHidden="true" />
+                <Pin Id="JtSIt9TnKvpNW9MgsfAUgA" Name="Back Buffer Format" Kind="InputPin" IsHidden="true" />
+                <Pin Id="CddTqJrC7DmPYmAU0yhina" Name="Input" Kind="InputPin" />
+                <Pin Id="UuWZb57EsQHNMaJyYEm4IW" Name="Title" Kind="InputPin" DefaultValue="VideoIn" />
+                <Pin Id="JY69l68WaaHOj7JkSKV9jC" Name="Clear Color" Kind="InputPin" />
+                <Pin Id="HwKQsvEBj3ONyKLJ3TeWfx" Name="Clear" Kind="InputPin" />
+                <Pin Id="V477Zp1de02MQ3UY8C1PuE" Name="Is Premultiplied Alpha" Kind="InputPin" />
+                <Pin Id="H9Sa4bgcmctQbv9sHTZmsk" Name="Scaling Mode" Kind="InputPin" DefaultValue="Linear" />
+                <Pin Id="PpHQP3zJkMEOhALYXrORMn" Name="Enable Keyboard Shortcuts" Kind="InputPin" DefaultValue="True">
+                  <p:ShowValueInPlace p:Type="Boolean">false</p:ShowValueInPlace>
+                </Pin>
+                <Pin Id="FUus1xQhi4RQLaBM8FDRTE" Name="Enabled" Kind="InputPin" DefaultValue="True">
+                  <p:ShowValueInPlace p:Type="Boolean">false</p:ShowValueInPlace>
+                </Pin>
+                <Pin Id="BAayTHKxqwPO2jWn1ib8NY" Name="Show Info String" Kind="InputPin" />
+                <Pin Id="Lgj7xJhSLlFMIPUXtbzAi6" Name="Present Interval" Kind="InputPin" />
+                <Pin Id="DuThkjtDU2QNUQGkDM0vWb" Name="Output" Kind="OutputPin" />
+                <Pin Id="Vp2CfnRxavVP04clakKNqa" Name="Client Bounds" Kind="OutputPin" />
+                <Pin Id="BEfd5GyILRXQdSCbMzAHUR" Name="Input Source" Kind="OutputPin" />
+                <Pin Id="TdLTgqCxqoaNtQALXFVnVQ" Name="Back Buffer" Kind="OutputPin" IsHidden="true" />
+              </Node>
+              <Pad Id="RBuaWBAQX17ORs9frsRIhs" Comment="Prefer Push" Bounds="858,488,35,35" ShowValueBox="true" isIOBox="true" Value="True">
+                <p:TypeAnnotation LastCategoryFullName="Primitive" LastDependency="VL.CoreLib.vl">
+                  <Choice Kind="ImmutableTypeFlag" Name="Boolean" />
+                </p:TypeAnnotation>
+                <p:ValueBoxSettings>
+                  <p:buttonmode p:Assembly="VL.UI.Forms" p:Type="VL.HDE.PatchEditor.Editors.ButtonModeEnum">Toggle</p:buttonmode>
+                </p:ValueBoxSettings>
+              </Pad>
+              <Pad Id="VsohMEg917NPknJf9ePVnN" Comment="Prefer Gpu" Bounds="896,537,35,35" ShowValueBox="true" isIOBox="true" Value="False">
+                <p:TypeAnnotation LastCategoryFullName="Primitive" LastDependency="VL.CoreLib.vl">
+                  <Choice Kind="ImmutableTypeFlag" Name="Boolean" />
+                </p:TypeAnnotation>
+                <p:ValueBoxSettings>
+                  <p:buttonmode p:Assembly="VL.UI.Forms" p:Type="VL.HDE.PatchEditor.Editors.ButtonModeEnum">Toggle</p:buttonmode>
+                </p:ValueBoxSettings>
+              </Pad>
+              <Pad Id="Ams8b8qux6HNhku5VTDtUZ" Comment="" Bounds="802,620,43,15" ShowValueBox="true" isIOBox="true" Value="VideoIn">
+                <p:TypeAnnotation LastCategoryFullName="Primitive" LastDependency="VL.CoreLib.vl">
+                  <Choice Kind="TypeFlag" Name="String" />
+                </p:TypeAnnotation>
+              </Pad>
+            </Patch>
+            <Pin Id="RXWDEZ3Bv4sNbbiN5FFqhI" Name="Reset" Kind="InputPin" IsHidden="true" />
+          </Node>
+          <Pad Id="THSnI6YUTgYQOi8KdnLKJ6" Comment="Enabled" Bounds="768,247,35,35" ShowValueBox="true" isIOBox="true" Value="True">
+            <p:TypeAnnotation LastCategoryFullName="Primitive" LastDependency="VL.CoreLib.vl">
+              <Choice Kind="ImmutableTypeFlag" Name="Boolean" />
+            </p:TypeAnnotation>
+            <p:ValueBoxSettings>
+              <p:buttonmode p:Assembly="VL.UI.Forms" p:Type="VL.HDE.PatchEditor.Editors.ButtonModeEnum">Toggle</p:buttonmode>
+            </p:ValueBoxSettings>
+          </Pad>
+          <Pad Id="CybTyGLPBscL9Et4wyWyP1" Comment="Lifespan" Bounds="1075,287,47,15" ShowValueBox="true" isIOBox="true" Value="Short">
+            <p:TypeAnnotation LastCategoryFullName="Primitive" LastDependency="VL.CoreLib.vl">
+              <Choice Kind="TypeFlag" Name="ProcessLifespan" />
+            </p:TypeAnnotation>
+          </Pad>
+          <Pad Id="JJyrKYnl6plO2Sh8klQDsz" Bounds="759,216,312,19" ShowValueBox="true" isIOBox="true" Value="Disable before opening the camera in another app.">
+            <p:TypeAnnotation LastCategoryFullName="Primitive" LastDependency="VL.CoreLib.vl">
+              <Choice Kind="TypeFlag" Name="String" />
+            </p:TypeAnnotation>
+            <p:ValueBoxSettings>
+              <p:fontsize p:Type="Int32">9</p:fontsize>
+              <p:stringtype p:Assembly="VL.Core" p:Type="VL.Core.StringType">Comment</p:stringtype>
+            </p:ValueBoxSettings>
+          </Pad>
+          <Pad Id="JBkg3uH2usrLGF7DBb8rns" Comment="" Bounds="268,350,39,15" ShowValueBox="true" isIOBox="true" Value="Camera Source">
+            <p:TypeAnnotation LastCategoryFullName="Primitive" LastDependency="VL.CoreLib.vl">
+              <Choice Kind="TypeFlag" Name="String" />
+            </p:TypeAnnotation>
+          </Pad>
         </Canvas>
         <Patch Id="JtBMvqIUtGfJDBD1TsCowx" Name="Create" />
         <Patch Id="ZxB4tHVWCU8T26G9hP5U2F" Name="Update" />
@@ -365,16 +504,28 @@
         <Link Id="U8KfgfjYO1xPzIes6ir304" Ids="NBUANv2uoaPM9nxlHtbR0f,UVYYu8GghQZOvvcENLdFB5" />
         <Link Id="I6ZXF7JqP3dPZBHVyua2aS" Ids="TCP4LRVkXQ9On2eV7PPDiI,Nc0RlAkJwobNAylql2PJ8L,JfB8A6BF3seO7OdWZ124XF,7zgGfwOL7ZQ7CQdfT3Aiw2" />
         <Link Id="KsRAYlLovgDP17gQVEnzet" Ids="TCP4LRVkXQ9On2eV7PPDiI,VrDjVrpxkmULkbjoCbq28O" />
-        <Link Id="OsdrO6ysNGlMYHe22ZdVyR" Ids="P1sucFpUSn3MxMNHpQC5G6,NMsmEsKOSNoPfsg2GW0SjS" />
         <Link Id="LQN2JBO1EHuOFh6tyEMD6N" Ids="Hw0vDics6c5PSs4Ysl8Ub2,EQBwGvCSHQYOXKHind0drC" />
         <Link Id="Og7niAtqgVrNDdZeMARHaO" Ids="DouwrJ6bGsbMzMfdb61YOD,35vzxOevsV9lh0eZs80UQa" />
         <Link Id="DmgBO6XvJzZNY5F40asM5A" Ids="S9qymKI1rSoOsHbfb1pBd0,eQWxU0ejxWQ5VBi71G5Rsz" />
         <Link Id="MIZy3D0BVqsN80Ift0Bv62" Ids="Joci5m0TEZGNQmElxmK1zN,E4cVjl6y6wINruM140FbNE" />
         <Link Id="AepN52JyNInOnxx6QsfHz8" Ids="DouwrJ6bGsbMzMfdb61YOD,KZljUYNT1TlOeG7oYWIO2x" />
         <Link Id="EP1uSMCY2tqLdNvbURJ0fP" Ids="M602OCmnsh0MbgzJhT038T,KSHE3g1BV5fP4q7dLsNsBJ" />
+        <Link Id="Gcqs4vIkzD6LDquO9QGdLg" Ids="DRYSx8CaUo5PjTfUvByNSl,NMsmEsKOSNoPfsg2GW0SjS" />
+        <Link Id="EkK8OhdSN3fL9twt46M41f" Ids="NKclR6suX2HMuaJb9reC0H,EwdJfEqNdT7NRqMXBPtLxt" />
+        <Link Id="DPfpArR9omzQT0SL9tg4vk" Ids="LWeqTbx4XRgMlbwOXgqxQP,NAZATAXKdgtMX0ucVe5nAe" />
+        <Link Id="GeWkp21goDlO3hOWNSSfBh" Ids="OyhDaXH9m12M2AtNKc0n2F,Bjce9FMPU12OOQWFb3coFP" />
+        <Link Id="TvMFP18khvoO9twn0CqDV2" Ids="SDXXYIcYB40OBeOgT1Tn5m,UvjhJyid1kIQQqXRCxC7g0" />
+        <Link Id="U7CrXyv4HMYNcClKlkszMV" Ids="Fp6o2zOiKE5O88zKzHcFxp,CddTqJrC7DmPYmAU0yhina" />
+        <Link Id="PL6MYymQm2CNiKzYupC0o1" Ids="RBuaWBAQX17ORs9frsRIhs,IwvseoQikNjLbrXRtwy8YF" />
+        <Link Id="QGtaNCPVX4YNb7iFtBFyw0" Ids="VsohMEg917NPknJf9ePVnN,ERs2lyVMDqlPq0egUzPzAE" />
+        <Link Id="Ily9SgY760jOgH5WZASqXt" Ids="THSnI6YUTgYQOi8KdnLKJ6,HhhJvNDfFNuPRWatSUww7U" />
+        <Link Id="Sv9VkKzKxiuLz2QZr8q5WS" Ids="CybTyGLPBscL9Et4wyWyP1,JITQNXhcWBoPxMXvXbf4P6" />
+        <Link Id="Nb4mSLjWwMENhOzcbQVdRC" Ids="JBkg3uH2usrLGF7DBb8rns,BPCIe4FOrBBOVHnmuKq5sc" />
+        <Link Id="TAErKlP8b3eL3h8u8lA7Jw" Ids="Ams8b8qux6HNhku5VTDtUZ,UuWZb57EsQHNMaJyYEm4IW" />
       </Patch>
     </Node>
   </Patch>
-  <NugetDependency Id="IBPvfTtkKjQPujZJvpi1FH" Location="VL.Stride.TextureFX" Version="2025.7.4" />
-  <NugetDependency Id="Oyg0oNNPcVKMqotKrfSlpi" Location="VL.Skia" Version="2025.7.4" />
+  <NugetDependency Id="IBPvfTtkKjQPujZJvpi1FH" Location="VL.Stride.TextureFX" />
+  <NugetDependency Id="Oyg0oNNPcVKMqotKrfSlpi" Location="VL.Skia" />
+  <NugetDependency Id="Dl3YXEtIzPJLdx3XuPT4uv" Location="VL.Video" />
 </Document>
