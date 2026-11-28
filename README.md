@@ -260,7 +260,7 @@ The tests run on Windows 10 or 11 without registering anything:
    as it is.
 3. **ColorConvertTests**: tests of the BGRA to NV12 conversion in BT.601
    limited range. The SIMD path must give the same bytes as the scalar
-   reference. A loose 4K canary runs in Release builds only.
+   reference. The 4K timing test `PerformanceCanary_4K` is explicit.
 4. **SamplePacerTests**: tests of the pacing of the sample delivery. They use
    plain tick values and no real clock. They cover the fixed grid, skipped
    slots, new grid anchors and the clamped wait.

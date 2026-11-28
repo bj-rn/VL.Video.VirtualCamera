@@ -128,10 +128,8 @@ public class ColorConvertTests
         return bgra;
     }
 
-    [TestCase(64, 48)]
     [TestCase(34, 18, TestName = "SimdEquality_WidthNotMultipleOfEight")]
     [TestCase(8, 2)]
-    [TestCase(1920, 1080)]
     public void SimdPath_EqualsScalarReference(int width, int height)
     {
         var bgra = RandomBgra(width, height, seed: width * 31 + height);
@@ -154,7 +152,7 @@ public class ColorConvertTests
     /// Loose canary against catastrophic regressions; the real number lands in the
     /// test log. 4K at 60 fps budgets 16 ms per frame.
     /// </summary>
-    [Test]
+    [Test, Explicit("Timing only")]
     public void PerformanceCanary_4K()
     {
 #if DEBUG

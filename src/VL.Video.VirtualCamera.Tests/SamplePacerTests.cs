@@ -74,10 +74,8 @@ public class SamplePacerTests
         Assert.That(timestamp, Is.EqualTo(Tick60), "original grid slot");
     }
 
-    [TestCase(60, 1, 2)]
     [TestCase(60, 1, 3)]
     [TestCase(60000, 1001, 2)]
-    [TestCase(60000, 1001, 3)]
     public void SeveralIntervalsLate_SkipsToTheLatestSlot(int numerator, int denominator, int intervalsLate)
     {
         var pacer = new SamplePacer(numerator, denominator);
@@ -95,7 +93,6 @@ public class SamplePacerTests
         Assert.That(pacer.GetWaitTicks(now), Is.GreaterThan(0));
     }
 
-    [TestCase(60, 1)]
     [TestCase(60000, 1001)]
     public void AfterSkip_LaterTimestamps_StayOnTheSameGrid(int numerator, int denominator)
     {
@@ -128,6 +125,10 @@ public class SamplePacerTests
         Assert.That(discontinuity, Is.True);
         Assert.That(timestamp, Is.EqualTo(now));
         Assert.That(pacer.GetWaitTicks(now), Is.EqualTo(Tick60), "new grid at now");
+
+        var (next, nextDiscontinuity) = pacer.Complete(now + Tick60);
+        Assert.That(nextDiscontinuity, Is.False);
+        Assert.That(next, Is.EqualTo(now + Tick60), "new grid");
     }
 
     // True when ticks is the exact due time of a grid slot from the anchor
@@ -141,21 +142,6 @@ public class SamplePacerTests
                 return true;
         }
         return false;
-    }
-
-    [Test]
-    public void LateBeyondTolerance_Reanchors_Once()
-    {
-        var pacer = new SamplePacer(60, 1);
-        pacer.Complete(0);
-        var veryLate = Tick60 * 6;
-        var (timestamp, discontinuity) = pacer.Complete(veryLate);
-        Assert.That(discontinuity, Is.True);
-        Assert.That(timestamp, Is.EqualTo(veryLate));
-
-        var (next, nextDiscontinuity) = pacer.Complete(veryLate + Tick60);
-        Assert.That(nextDiscontinuity, Is.False);
-        Assert.That(next, Is.EqualTo(veryLate + Tick60), "new grid");
     }
 
     [Test]

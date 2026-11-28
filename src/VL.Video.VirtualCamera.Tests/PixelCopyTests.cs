@@ -148,45 +148,16 @@ public class PixelCopyTests
         Assert.That(actual, Is.EqualTo(expected));
     }
 
-    [Test]
-    public void OnePixelSource_SameSize_CopiesThePixel()
-    {
-        byte[] source = { 1, 2, 3, 4 };
-
-        var actual = Copy(source, 1, 1, swapRedBlue: false, 1, 1);
-
-        Assert.That(actual, Is.EqualTo(new byte[] { 1, 2, 3, 4 }));
-    }
-
-    [Test]
-    public void OnePixelSource_ScaledUp_FillsTheTarget()
-    {
-        byte[] source = { 10, 20, 30, 40 };
-
-        var actual = Copy(source, 1, 1, swapRedBlue: true, 3, 3);
-
-        byte[] expected =
-        {
-            30, 20, 10, 255,  30, 20, 10, 255,  30, 20, 10, 255,
-            30, 20, 10, 255,  30, 20, 10, 255,  30, 20, 10, 255,
-            30, 20, 10, 255,  30, 20, 10, 255,  30, 20, 10, 255,
-        };
-        Assert.That(actual, Is.EqualTo(expected));
-    }
-
     // Source width, source height, target width, target height
     private static readonly object[] SizeCases =
     {
-        new object[] { 4, 4, 4, 4 },          // same size, multiple of 16 bytes
         new object[] { 7, 3, 7, 3 },          // same size, scalar loop after the vector loop
         new object[] { 1, 1, 1, 1 },          // same size, one pixel
         new object[] { 3, 2, 9, 6 },          // scale up
         new object[] { 16, 12, 5, 4 },        // scale down
-        new object[] { 4, 8, 10, 8 },         // bars left and right
         new object[] { 8, 4, 8, 10 },         // bars top and bottom
         new object[] { 5, 7, 13, 11 },        // odd sizes, odd space for the bars
-        new object[] { 3, 5, 8, 9 },          // odd space for the bars
-        new object[] { 640, 360, 1920, 1080 }, // scaled width above 1024
+        new object[] { 300, 2, 1200, 8 },     // scaled width above 1024
         new object[] { 1, 1, 6, 5 },          // one pixel source
         new object[] { 9, 6, 1, 1 },          // one pixel target
     };

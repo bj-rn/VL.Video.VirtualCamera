@@ -30,18 +30,11 @@ public class RingBufferTests
     private const int ERROR_SHARING_VIOLATION = unchecked((int)0x80070020);
 
     [Test]
-    public void File_HasFixedHeaderOnlySize()
-    {
-        using (VCamRingBufferWriter.Create(1920, 1080, 60, 1, _path)) { }
-        Assert.That(new FileInfo(_path).Length, Is.EqualTo(VCamProtocol.HeaderSize),
-            "the file never contains frame data");
-    }
-
-    [Test]
     public void ConfigRoundTrip()
     {
-        using var writer = VCamRingBufferWriter.Create(64, 48, 30, 1, _path);
+        using var writer = VCamRingBufferWriter.Create(64, 48, 30, 1, _path, allocatorSampleCount: 7);
         Assert.That(writer.SlotSizeInBytes, Is.EqualTo(64 * 48 * 4));
+        Assert.That(writer.AllocatorSampleCount, Is.EqualTo(7));
 
         Assert.That(VCamRingBufferReader.TryOpen(out var reader, _path), Is.True);
         using (reader)
@@ -52,6 +45,7 @@ public class RingBufferTests
             Assert.That(reader.FpsDenominator, Is.EqualTo(1));
             Assert.That(reader.SlotCount, Is.EqualTo(VCamProtocol.SlotCount));
             Assert.That(reader.SlotSizeInBytes, Is.EqualTo(writer.SlotSizeInBytes));
+            Assert.That(reader.AllocatorSampleCount, Is.EqualTo(7));
         }
     }
 
@@ -89,12 +83,13 @@ public class RingBufferTests
         // In version 1 a size change had to recreate the file, which readers with
         // live mappings blocked (ERROR_USER_MAPPED_FILE). In version 2 the header
         // is rewritten in place, so a mapped reader can never block a writer.
-        using (VCamRingBufferWriter.Create(64, 48, 30, 1, _path)) { }
+        using (VCamRingBufferWriter.Create(64, 48, 30, 1, _path, allocatorSampleCount: 4)) { }
         Assert.That(VCamRingBufferReader.TryOpen(out var oldReader, _path), Is.True);
         using (oldReader)
         {
-            using var writer = VCamRingBufferWriter.Create(128, 96, 60, 1, _path);
+            using var writer = VCamRingBufferWriter.Create(128, 96, 60, 1, _path, allocatorSampleCount: 8);
             Assert.That(writer.Width, Is.EqualTo(128));
+            Assert.That(writer.AllocatorSampleCount, Is.EqualTo(8));
 
             Assert.That(VCamRingBufferReader.TryOpen(out var newReader, _path), Is.True);
             using (newReader)
@@ -102,6 +97,7 @@ public class RingBufferTests
                 Assert.That(newReader!.Width, Is.EqualTo(128));
                 Assert.That(newReader.Height, Is.EqualTo(96));
                 Assert.That(newReader.FpsNumerator, Is.EqualTo(60));
+                Assert.That(newReader.AllocatorSampleCount, Is.EqualTo(8));
             }
         }
         Assert.That(new FileInfo(_path).Length, Is.EqualTo(VCamProtocol.HeaderSize));
@@ -117,19 +113,6 @@ public class RingBufferTests
         Assert.That(new FileInfo(_path).Length, Is.EqualTo(VCamProtocol.HeaderSize));
         Assert.That(VCamRingBufferReader.TryOpen(out var reader, _path), Is.True);
         reader!.Dispose();
-    }
-
-    [Test]
-    public void AllocatorSampleCount_RoundTrips()
-    {
-        using var writer = VCamRingBufferWriter.Create(16, 16, 60, 1, _path, allocatorSampleCount: 7);
-        Assert.That(writer.AllocatorSampleCount, Is.EqualTo(7));
-
-        Assert.That(VCamRingBufferReader.TryOpen(out var reader, _path), Is.True);
-        using (reader)
-        {
-            Assert.That(reader!.AllocatorSampleCount, Is.EqualTo(7));
-        }
     }
 
     [Test]
@@ -154,34 +137,6 @@ public class RingBufferTests
         using (reader)
         {
             Assert.That(reader!.AllocatorSampleCount, Is.EqualTo(VCamProtocol.DefaultAllocatorSampleCount));
-        }
-    }
-
-    [Test]
-    public void Rewrite_UpdatesAllocatorSampleCount()
-    {
-        using (VCamRingBufferWriter.Create(16, 16, 60, 1, _path, allocatorSampleCount: 4)) { }
-        using var writer = VCamRingBufferWriter.Create(16, 16, 60, 1, _path, allocatorSampleCount: 8);
-        Assert.That(writer.AllocatorSampleCount, Is.EqualTo(8));
-
-        Assert.That(VCamRingBufferReader.TryOpen(out var reader, _path), Is.True);
-        using (reader)
-        {
-            Assert.That(reader!.AllocatorSampleCount, Is.EqualTo(8));
-        }
-    }
-
-    [Test]
-    public void Rewrite_UpdatesFps()
-    {
-        using (VCamRingBufferWriter.Create(16, 16, 30, 1, _path)) { }
-        using var writer = VCamRingBufferWriter.Create(16, 16, 60, 1, _path);
-        Assert.That(writer.FpsNumerator, Is.EqualTo(60));
-
-        Assert.That(VCamRingBufferReader.TryOpen(out var reader, _path), Is.True);
-        using (reader)
-        {
-            Assert.That(reader!.FpsNumerator, Is.EqualTo(60));
         }
     }
 

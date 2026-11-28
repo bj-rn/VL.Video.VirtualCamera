@@ -13,6 +13,7 @@ public class WorkerHandoverTests
     public void ThreadEndsFirst_OwnerDisposes()
     {
         var handover = new WorkerHandover();
+        Assert.That(handover.IsAbandoned, Is.False);
         Assert.That(handover.Finish(), Is.False, "The thread must not dispose");
         Assert.That(handover.Abandon(), Is.False, "The owner must dispose");
         Assert.That(handover.IsAbandoned, Is.False);
@@ -25,12 +26,6 @@ public class WorkerHandoverTests
         Assert.That(handover.Abandon(), Is.True, "The owner must not dispose");
         Assert.That(handover.IsAbandoned, Is.True);
         Assert.That(handover.Finish(), Is.True, "The thread must dispose");
-    }
-
-    [Test]
-    public void NewHandover_IsNotAbandoned()
-    {
-        Assert.That(new WorkerHandover().IsAbandoned, Is.False);
     }
 
     [Test]

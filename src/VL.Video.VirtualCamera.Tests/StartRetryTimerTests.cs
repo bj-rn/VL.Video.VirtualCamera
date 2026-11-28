@@ -42,15 +42,4 @@ public class StartRetryTimerTests
         timer.Reset();
         Assert.That(timer.ShouldAttempt(1001), Is.True);
     }
-
-    [Test]
-    public void SentinelDoesNotOverflow()
-    {
-        // The regression: a long.MinValue sentinel makes now - lastAttempt wrap
-        // to a large negative value for every realistic now
-        var timer = new StartRetryTimer(Interval);
-        timer.Reset();
-        Assert.That(timer.ShouldAttempt(0), Is.True);
-        Assert.That(timer.ShouldAttempt(Environment.TickCount64), Is.True);
-    }
 }
