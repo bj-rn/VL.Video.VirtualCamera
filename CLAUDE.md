@@ -8,7 +8,6 @@ These rules apply to every task in this repository.
   Simplified Technical English: short sentences, active voice, one instruction
   per sentence, simple words, the same word for the same thing.
 - Never use an em dash or an en dash. Use a comma, a colon, or a new sentence.
-- A running process in the sync is a peer. The word node means a vvvv patch node.
 
 ## Commits
 
