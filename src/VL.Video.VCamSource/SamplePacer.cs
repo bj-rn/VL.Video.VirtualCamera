@@ -37,7 +37,9 @@ namespace VL.Video.VirtualCamera.VCamSource
         /// <summary>Duration of one frame in 100 ns ticks (rounded down).</summary>
         public long FrameDurationTicks => TicksPerSecond * fpsDenominator / fpsNumerator;
 
-        private long DueTicks => anchorTicks + TicksPerSecond * frameIndex * fpsDenominator / fpsNumerator;
+        private long DueTicks => DueTicksAt(frameIndex);
+
+        private long DueTicksAt(long index) => anchorTicks + TicksPerSecond * index * fpsDenominator / fpsNumerator;
 
         /// <summary>
         /// Ticks to wait before the next sample is due. Zero when unanchored (the
@@ -56,10 +58,12 @@ namespace VL.Video.VirtualCamera.VCamSource
 
         /// <summary>
         /// Registers the delivery of one sample and returns its timestamp. The
-        /// first sample (and any sample later than four frame intervals past its
-        /// due time) re-anchors the grid at now and is flagged as a discontinuity;
-        /// otherwise the timestamp is the scheduled due time on the fixed grid,
-        /// which lets slightly late deliveries catch up without drifting.
+        /// first sample, and a sample more than four frame intervals late, starts
+        /// a new grid at now and is flagged as a discontinuity. A sample late by
+        /// one interval or less gets its due time on the grid. A sample late by
+        /// more than one interval skips the missed grid slots. It gets the due
+        /// time of the latest slot that is not after now, so no burst of
+        /// identical frames follows.
         /// </summary>
         public (long Timestamp, bool Discontinuity) Complete(long now)
         {
@@ -69,6 +73,12 @@ namespace VL.Video.VirtualCamera.VCamSource
                 anchorTicks = now;
                 frameIndex = 1;
                 return (now, true);
+            }
+
+            if (now - DueTicks > FrameDurationTicks)
+            {
+                while (DueTicksAt(frameIndex + 1) <= now)
+                    frameIndex++;
             }
 
             var due = DueTicks;

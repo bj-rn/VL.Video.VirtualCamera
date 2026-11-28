@@ -51,7 +51,7 @@ public class SamplePacerTests
     }
 
     [Test]
-    public void SlightlyLate_CatchesUpOnTheGrid_WithoutReanchor()
+    public void TwoIntervalsLate_SkipsMissedSlots_WithoutReanchor()
     {
         var pacer = new SamplePacer(60, 1);
         pacer.Complete(0);
@@ -59,9 +59,88 @@ public class SamplePacerTests
         var late = Tick60 * 3;
         var (timestamp, discontinuity) = pacer.Complete(late);
         Assert.That(discontinuity, Is.False);
+        Assert.That(timestamp, Is.EqualTo(10_000_000L * 2 / 60), "latest grid slot not after now");
+        // The next slot is in the future, so no burst follows
+        Assert.That(pacer.GetWaitTicks(late), Is.GreaterThan(0));
+    }
+
+    [Test]
+    public void OneIntervalLate_StampsTheDueTime_WithoutSkip()
+    {
+        var pacer = new SamplePacer(60, 1);
+        pacer.Complete(0);
+        var (timestamp, discontinuity) = pacer.Complete(Tick60 + pacer.FrameDurationTicks);
+        Assert.That(discontinuity, Is.False);
         Assert.That(timestamp, Is.EqualTo(Tick60), "original grid slot");
-        // The following sample is immediately due (grid slot 2 is in the past)
-        Assert.That(pacer.GetWaitTicks(late), Is.Zero);
+    }
+
+    [TestCase(60, 1, 2)]
+    [TestCase(60, 1, 3)]
+    [TestCase(60000, 1001, 2)]
+    [TestCase(60000, 1001, 3)]
+    public void SeveralIntervalsLate_SkipsToTheLatestSlot(int numerator, int denominator, int intervalsLate)
+    {
+        var pacer = new SamplePacer(numerator, denominator);
+        const long anchor = 1_000_000;
+        pacer.Complete(anchor);
+        var interval = pacer.FrameDurationTicks;
+        // Slot 1 is due one interval after the anchor; add a part of an interval
+        var now = anchor + interval + intervalsLate * interval + interval / 2;
+
+        var (timestamp, discontinuity) = pacer.Complete(now);
+        Assert.That(discontinuity, Is.False);
+        Assert.That(IsOnGrid(timestamp, anchor, numerator, denominator), Is.True, "on the grid");
+        Assert.That(timestamp, Is.LessThanOrEqualTo(now));
+        Assert.That(now - timestamp, Is.LessThan(interval));
+        Assert.That(pacer.GetWaitTicks(now), Is.GreaterThan(0));
+    }
+
+    [TestCase(60, 1)]
+    [TestCase(60000, 1001)]
+    public void AfterSkip_LaterTimestamps_StayOnTheSameGrid(int numerator, int denominator)
+    {
+        var pacer = new SamplePacer(numerator, denominator);
+        const long anchor = 1_000_000;
+        pacer.Complete(anchor);
+        var interval = pacer.FrameDurationTicks;
+        var now = anchor + interval * 4 + interval / 2;
+        var (previous, _) = pacer.Complete(now);
+        Assert.That(IsOnGrid(previous, anchor, numerator, denominator), Is.True);
+
+        for (var n = 0; n < 1000; n++)
+        {
+            now += pacer.GetWaitTicks(now);
+            var (timestamp, discontinuity) = pacer.Complete(now);
+            Assert.That(discontinuity, Is.False);
+            Assert.That(IsOnGrid(timestamp, anchor, numerator, denominator), Is.True, $"sample {n}");
+            Assert.That(timestamp, Is.GreaterThan(previous));
+            previous = timestamp;
+        }
+    }
+
+    [Test]
+    public void MoreThanFourIntervalsLate_StartsNewGrid_WithDiscontinuity()
+    {
+        var pacer = new SamplePacer(60, 1);
+        pacer.Complete(0);
+        var now = Tick60 + 4 * pacer.FrameDurationTicks + 1;
+        var (timestamp, discontinuity) = pacer.Complete(now);
+        Assert.That(discontinuity, Is.True);
+        Assert.That(timestamp, Is.EqualTo(now));
+        Assert.That(pacer.GetWaitTicks(now), Is.EqualTo(Tick60), "new grid at now");
+    }
+
+    // True when ticks is the exact due time of a grid slot from the anchor
+    private static bool IsOnGrid(long ticks, long anchor, int numerator, int denominator)
+    {
+        var offset = ticks - anchor;
+        var index = offset * numerator / (10_000_000L * denominator);
+        for (var i = index - 1; i <= index + 1; i++)
+        {
+            if (i >= 0 && 10_000_000L * i * denominator / numerator == offset)
+                return true;
+        }
+        return false;
     }
 
     [Test]
