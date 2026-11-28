@@ -28,6 +28,7 @@
     <Compile Include="..\VL.Video.VirtualCamera\StartRetryTimer.cs" Link="Shared\StartRetryTimer.cs" />
     <Compile Include="..\VL.Video.VirtualCamera\ProducerStats.cs" Link="Shared\ProducerStats.cs" />
     <Compile Include="..\VL.Video.VirtualCamera\PixelCopy.cs" Link="Shared\PixelCopy.cs" />
+    <Compile Include="..\VL.Video.VirtualCamera\WorkerHandover.cs" Link="Shared\WorkerHandover.cs" />
     <!-- BCL only pacing logic of the media source -->
     <Compile Include="..\VL.Video.VCamSource\SamplePacer.cs" Link="Shared\SamplePacer.cs" />
   </ItemGroup>

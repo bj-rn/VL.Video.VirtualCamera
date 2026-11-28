@@ -143,6 +143,13 @@
             memory copies that point at memory pressure when high) and whether source
             frames were contiguous (c) or needed a flattening copy (f).</param>
         </member>
+        <member name="M:VL.Video.VirtualCamera.VirtualCamera.TearDown">
+            <summary>
+            Stops the worker thread and removes the camera. Returns false when the
+            thread did not stop in time. The thread then owns its resources and
+            disposes them when its loop ends.
+            </summary>
+        </member>
         <member name="M:VL.Video.VirtualCamera.VirtualCamera.SendAsync(VL.Lib.Basics.Resources.IResourceProvider{VL.Lib.Basics.Video.VideoFrame})">
             <summary>
             Hands a frame to the writer worker without ever blocking the pushing
@@ -156,6 +163,40 @@
             <summary>
             Reads the InprocServer32 path of the registered media source CLSID from
             HKLM, returns false when the CLSID is not registered.
+            </summary>
+        </member>
+        <member name="T:VL.Video.VirtualCamera.VirtualCamera.WorkerResources">
+            <summary>
+            The resources of one worker thread. Each worker has its own set. Exactly
+            one side disposes the set, <see cref="T:VL.Video.VirtualCamera.WorkerHandover"/> decides which.
+            </summary>
+        </member>
+        <member name="P:VL.Video.VirtualCamera.VirtualCamera.WorkerResources.CopyBuffer">
+            <summary>Flatten buffer. Only the worker thread uses it.</summary>
+        </member>
+        <member name="T:VL.Video.VirtualCamera.WorkerHandover">
+            <summary>
+            Decides who disposes the resources of a worker thread: the owner that
+            stops the thread, or the thread itself. The state goes from running to
+            finished (the thread ended) or to abandoned (the owner gave up waiting).
+            One atomic change decides the owner, so exactly one side disposes.
+            This class has no VL dependencies and is linked into the test project.
+            </summary>
+        </member>
+        <member name="P:VL.Video.VirtualCamera.WorkerHandover.IsAbandoned">
+            <summary>True after the owner abandoned the worker.</summary>
+        </member>
+        <member name="M:VL.Video.VirtualCamera.WorkerHandover.Finish">
+            <summary>
+            The worker calls this when its loop ends. Returns true when the owner
+            abandoned the worker. The worker must then dispose the resources.
+            </summary>
+        </member>
+        <member name="M:VL.Video.VirtualCamera.WorkerHandover.Abandon">
+            <summary>
+            The owner calls this after it stopped waiting for the worker. Returns
+            true when the worker still runs and now owns the resources. Returns
+            false when the worker finished. The owner must then dispose the resources.
             </summary>
         </member>
         <member name="T:VL.Video.VirtualCamera.VCamColorConvert">

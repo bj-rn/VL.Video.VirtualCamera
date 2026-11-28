@@ -34,6 +34,7 @@ namespace VL.Video.VirtualCamera
     {
         private const string StatusStopped = "Stopped";
         private const string StatusRunning = "Running";
+        private const string StatusWorkerTimeout = "Ring writer thread did not stop in time.";
         private const long StartRetryIntervalMilliseconds = 5000;
         private const long SectionAttachIntervalMilliseconds = 250;
         private const int E_ACCESSDENIED = unchecked((int)0x80070005);
@@ -49,15 +50,12 @@ namespace VL.Video.VirtualCamera
         private int allocatorSampleCount = VCamProtocol.DefaultAllocatorSampleCount;
         private bool enabled;
 
-        private VCamRingBufferWriter? writer;
         private VirtualCameraHost? camera;
         private IDisposable? mfHandle;
         private readonly object handoffGate = new();
         private (TaskCompletionSource<Unit> tcs, IResourceHandle<VideoFrame> handle)? pendingFrame;
-        private AutoResetEvent? frameAvailable;
-        private ManualResetEvent? workerStop;
+        private volatile WorkerResources? worker;
         private Thread? sendThread;
-        private MemoryOwner<byte>? copyBuffer;
 
         private bool running;
         private readonly StartRetryTimer startRetry = new(StartRetryIntervalMilliseconds);
@@ -131,8 +129,8 @@ namespace VL.Video.VirtualCamera
                 this.enabled = enabled;
                 if (!enabled)
                 {
-                    TearDown();
-                    statusText = StatusStopped;
+                    if (TearDown())
+                        statusText = StatusStopped;
                 }
             }
 
@@ -153,7 +151,7 @@ namespace VL.Video.VirtualCamera
 
             // Keep the media source showing the last frame while this process is alive,
             // also when the video stream currently delivers no new frames
-            writer?.Heartbeat();
+            worker?.Writer.Heartbeat();
 
             var now = Environment.TickCount64;
             var elapsed = now - lastDiagnosticsReport;
@@ -189,6 +187,7 @@ namespace VL.Video.VirtualCamera
                 return;
             }
 
+            VCamRingBufferWriter writer;
             try
             {
                 // The header must be complete before the camera starts, the media
@@ -226,55 +225,64 @@ namespace VL.Video.VirtualCamera
             // the HResult rather than the exception type
             catch (Exception e) when (e.HResult == E_ACCESSDENIED)
             {
-                CleanUpAfterFailedStart();
+                CleanUpAfterFailedStart(writer);
                 statusText = "Access denied starting the virtual camera. The media source DLL must be readable by the Frame Server service, re-run virtualcam\\register.cmd (it installs to ProgramData).";
                 return;
             }
             catch (Exception e)
             {
-                CleanUpAfterFailedStart();
+                CleanUpAfterFailedStart(writer);
                 statusText = $"Failed to start the virtual camera: {e.Message}";
                 return;
             }
 
             DrainPendingFrame();
-            frameAvailable = new AutoResetEvent(false);
-            workerStop = new ManualResetEvent(false);
-            sendThread = new Thread(() => RunSendLoop(writer!))
+            var resources = new WorkerResources(writer);
+            sendThread = new Thread(() => RunSendLoop(resources))
             {
                 IsBackground = true,
                 Name = "VirtualCamera ring writer",
             };
+            worker = resources;
             sendThread.Start();
             running = true;
             statusText = StatusRunning;
         }
 
-        private void CleanUpAfterFailedStart()
+        private void CleanUpAfterFailedStart(VCamRingBufferWriter writer)
         {
             if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
                 camera?.Dispose();
             camera = null;
             mfHandle?.Dispose();
             mfHandle = null;
-            writer?.Dispose();
-            writer = null;
+            writer.Dispose();
         }
 
-        private void TearDown()
+        /// <summary>
+        /// Stops the worker thread and removes the camera. Returns false when the
+        /// thread did not stop in time. The thread then owns its resources and
+        /// disposes them when its loop ends.
+        /// </summary>
+        private bool TearDown()
         {
-            if (sendThread is not null)
+            var stopped = true;
+            var resources = worker;
+            worker = null;
+            if (resources is not null)
             {
-                workerStop?.Set();
-                if (!sendThread.Join(TimeSpan.FromSeconds(2)))
-                    statusText = "Ring writer thread did not stop in time.";
+                resources.Stop.Set();
+                var joined = sendThread?.Join(TimeSpan.FromSeconds(2)) ?? true;
                 sendThread = null;
+                // One atomic state change decides the owner of the resources
+                if (!joined && resources.Handover.Abandon())
+                {
+                    stopped = false;
+                    statusText = StatusWorkerTimeout;
+                    resources = null;
+                }
             }
             DrainPendingFrame();
-            frameAvailable?.Dispose();
-            frameAvailable = null;
-            workerStop?.Dispose();
-            workerStop = null;
 
             if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
                 camera?.Dispose();
@@ -285,11 +293,11 @@ namespace VL.Video.VirtualCamera
             // missing heartbeat, shows black and releases its mappings; the frame
             // section survives while consumers hold it and the next writer
             // sanitizes it on attach
-            writer?.Dispose();
-            writer = null;
+            resources?.Dispose();
 
             running = false;
             startRetry.Reset();
+            return stopped;
         }
 
         /// <summary>
@@ -302,9 +310,8 @@ namespace VL.Video.VirtualCamera
         private Task<Unit> SendAsync(IResourceProvider<VideoFrame> provider)
         {
             producerStats.OnReceived();
-            var stop = workerStop;
-            var available = frameAvailable;
-            if (stop is null || available is null)
+            var resources = worker;
+            if (resources is null)
                 return Task.FromResult(Unit.Default);
 
             var handle = provider?.GetHandle();
@@ -328,12 +335,12 @@ namespace VL.Video.VirtualCamera
             }
             try
             {
-                available.Set();
+                resources.FrameAvailable.Set();
             }
             catch (ObjectDisposedException)
             {
-                // Teardown raced us; the pending frame is drained there or on the
-                // next start
+                // Teardown or the abandoned worker disposed the event. The pending
+                // frame is drained there or on the next start
             }
             producerStats.OnHandoff(ElapsedMilliseconds(started));
             return tcs.Task;
@@ -355,9 +362,24 @@ namespace VL.Video.VirtualCamera
             }
         }
 
-        private void RunSendLoop(VCamRingBufferWriter writer)
+        private void RunSendLoop(WorkerResources resources)
         {
-            var handles = new WaitHandle[] { workerStop!, frameAvailable! };
+            try
+            {
+                SendLoop(resources);
+            }
+            finally
+            {
+                if (resources.Handover.Finish())
+                    resources.Dispose();
+            }
+        }
+
+        private void SendLoop(WorkerResources resources)
+        {
+            var writer = resources.Writer;
+            // WaitAny returns the lowest signaled index, so a set stop event ends the loop
+            var handles = new WaitHandle[] { resources.Stop, resources.FrameAvailable };
             long lastSectionAttempt = 0;
             while (WaitHandle.WaitAny(handles) == 1)
             {
@@ -383,23 +405,23 @@ namespace VL.Video.VirtualCamera
                         {
                             lastSectionAttempt = now;
                             if (writer.TryAttachSection())
-                                statusText = StatusRunning;
+                                SetWorkerStatus(resources, StatusRunning);
                         }
                         if (!writer.SectionAttached)
                         {
                             producerStats.OnDropped();
-                            statusText = "Waiting for the camera service to create the frame section, retrying...";
+                            SetWorkerStatus(resources, "Waiting for the camera service to create the frame section, retrying...");
                             continue;
                         }
                     }
 
                     var frame = handle.Resource;
                     if (frame is not null)
-                        WriteFrame(frame, writer);
+                        WriteFrame(frame, resources);
                 }
                 catch (Exception e)
                 {
-                    statusText = $"Failed to write a frame: {e.Message}";
+                    SetWorkerStatus(resources, $"Failed to write a frame: {e.Message}");
                 }
                 finally
                 {
@@ -409,7 +431,14 @@ namespace VL.Video.VirtualCamera
             }
         }
 
-        private void WriteFrame(VideoFrame frame, VCamRingBufferWriter writer)
+        // An abandoned worker must not overwrite the status of the node
+        private void SetWorkerStatus(WorkerResources resources, string text)
+        {
+            if (!resources.Handover.IsAbandoned)
+                statusText = text;
+        }
+
+        private void WriteFrame(VideoFrame frame, WorkerResources resources)
         {
             bool swapRedBlue;
             switch (frame.PixelFormat)
@@ -423,7 +452,7 @@ namespace VL.Video.VirtualCamera
                     swapRedBlue = true;
                     break;
                 default:
-                    statusText = $"Unsupported pixel format {frame.PixelFormat}, expected an 8 bit BGRA or RGBA frame.";
+                    SetWorkerStatus(resources, $"Unsupported pixel format {frame.PixelFormat}, expected an 8 bit BGRA or RGBA frame.");
                     return;
             }
 
@@ -433,19 +462,25 @@ namespace VL.Video.VirtualCamera
             {
                 // Not contiguous (row pitch) or not CPU backed, flatten into a reusable buffer
                 var length = frame.LengthInBytes;
+                var copyBuffer = resources.CopyBuffer;
                 if (copyBuffer is null || copyBuffer.Length < length)
                 {
                     copyBuffer?.Dispose();
-                    copyBuffer = MemoryOwner<byte>.Allocate(length);
+                    copyBuffer = resources.CopyBuffer = MemoryOwner<byte>.Allocate(length);
                 }
                 // Synchronous wait is fine, this runs on the dedicated writer thread
                 frame.CopyToAsync(copyBuffer.Memory).GetAwaiter().GetResult();
                 memory = copyBuffer.Memory[..length];
             }
 
-            WriteToSlot(memory, frame.Width, frame.Height, swapRedBlue, writer);
+            // Do not publish a frame after the stop request. The copy above can
+            // return after the teardown abandoned this worker.
+            if (resources.Stop.WaitOne(0))
+                return;
+
+            WriteToSlot(memory, frame.Width, frame.Height, swapRedBlue, resources.Writer);
             producerStats.OnWritten(ElapsedMilliseconds(started), contiguousSource);
-            statusText = StatusRunning;
+            SetWorkerStatus(resources, StatusRunning);
         }
 
         // Separate synchronous method because spans cannot cross awaits
@@ -509,8 +544,32 @@ namespace VL.Video.VirtualCamera
         {
             videoStreamSubscription.Dispose();
             TearDown();
-            copyBuffer?.Dispose();
-            copyBuffer = null;
+        }
+
+        /// <summary>
+        /// The resources of one worker thread. Each worker has its own set. Exactly
+        /// one side disposes the set, <see cref="WorkerHandover"/> decides which.
+        /// </summary>
+        private sealed class WorkerResources : IDisposable
+        {
+            public WorkerResources(VCamRingBufferWriter writer) => Writer = writer;
+
+            public VCamRingBufferWriter Writer { get; }
+            public AutoResetEvent FrameAvailable { get; } = new(false);
+            public ManualResetEvent Stop { get; } = new(false);
+            public WorkerHandover Handover { get; } = new();
+
+            /// <summary>Flatten buffer. Only the worker thread uses it.</summary>
+            public MemoryOwner<byte>? CopyBuffer { get; set; }
+
+            public void Dispose()
+            {
+                Writer.Dispose();
+                FrameAvailable.Dispose();
+                Stop.Dispose();
+                CopyBuffer?.Dispose();
+                CopyBuffer = null;
+            }
         }
     }
 }
