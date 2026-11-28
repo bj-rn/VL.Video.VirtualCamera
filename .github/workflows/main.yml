@@ -24,6 +24,12 @@ jobs:
     - name: Setup Nuget.exe
       uses: nuget/setup-nuget@v4.0
 
+    # The projects target .NET 10. Make sure that a .NET 10 SDK is installed.
+    - name: Setup .NET 10 SDK
+      uses: actions/setup-dotnet@v6
+      with:
+        dotnet-version: 10.0.x
+
     # The media source COM DLL is published with NativeAOT so the nuspec's
     # virtualcam folder contains the registerable binary. windows-latest runners
     # ship the MSVC tools and Windows SDK that NativeAOT linking requires.
