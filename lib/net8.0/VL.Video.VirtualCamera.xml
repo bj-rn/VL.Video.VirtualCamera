@@ -298,6 +298,14 @@
             <param name="frameCounter">Total number of frames published by the writer
             at the time of the read, usable to detect new frames.</param>
         </member>
+        <member name="M:VL.Video.VirtualCamera.VCamFrameSection.ReadLatest(System.Span{System.Byte},System.Int32@,System.Int64@,System.Int64@)">
+            <summary>
+            Copies the latest published frame into <paramref name="destination"/>
+            only when it changed since the last copy (see <see cref="M:VL.Video.VirtualCamera.VCamSlotRing.ReadLatest(System.Span{System.Byte},System.Int32@,System.Int64@,System.Int64@)"/>).
+            Returns <see cref="F:VL.Video.VirtualCamera.VCamReadResult.NoFrame"/> when the section is not
+            initialized by a writer yet.
+            </summary>
+        </member>
         <member name="T:VL.Video.VirtualCamera.VCamProtocol">
              <summary>
              Constants and the layout of the shared frame buffer used to move video
@@ -661,6 +669,37 @@
             <param name="destination">Target buffer for the frame data.</param>
             <param name="frameCounter">Total number of frames published by the writer
             at the time of the read, usable to detect new frames.</param>
+        </member>
+        <member name="M:VL.Video.VirtualCamera.VCamSlotRing.ReadLatest(System.Span{System.Byte},System.Int32@,System.Int64@,System.Int64@)">
+            <summary>
+            Copies the latest published frame into <paramref name="destination"/>
+            only when it is a different frame than the last copied one. The test
+            compares the published slot index and the sequence of that slot, not
+            the frame counter: the writer stores the counter after the slot index.
+            Start with <paramref name="lastSlot"/> = -1.
+            </summary>
+            <param name="destination">Target buffer, at least <see cref="P:VL.Video.VirtualCamera.VCamSlotRing.SlotSizeInBytes"/> long.
+            Not touched on <see cref="F:VL.Video.VirtualCamera.VCamReadResult.Unchanged"/> and <see cref="F:VL.Video.VirtualCamera.VCamReadResult.NoFrame"/>.
+            Undefined on <see cref="F:VL.Video.VirtualCamera.VCamReadResult.Torn"/>.</param>
+            <param name="lastSlot">Slot of the last copy. Updated only on <see cref="F:VL.Video.VirtualCamera.VCamReadResult.Copied"/>.</param>
+            <param name="lastSequence">Sequence of the last copy. Updated only on <see cref="F:VL.Video.VirtualCamera.VCamReadResult.Copied"/>.</param>
+            <param name="frameCounter">Frame counter at the time of the read. Zero on
+            <see cref="F:VL.Video.VirtualCamera.VCamReadResult.NoFrame"/>. Diagnostics only.</param>
+        </member>
+        <member name="T:VL.Video.VirtualCamera.VCamReadResult">
+            <summary>Result of <see cref="M:VL.Video.VirtualCamera.VCamSlotRing.ReadLatest(System.Span{System.Byte},System.Int32@,System.Int64@,System.Int64@)"/>.</summary>
+        </member>
+        <member name="F:VL.Video.VirtualCamera.VCamReadResult.NoFrame">
+            <summary>No slot is published, or the published index is out of range.</summary>
+        </member>
+        <member name="F:VL.Video.VirtualCamera.VCamReadResult.Unchanged">
+            <summary>The published frame is the last copied frame. The destination is not touched.</summary>
+        </member>
+        <member name="F:VL.Video.VirtualCamera.VCamReadResult.Copied">
+            <summary>The frame is copied and the copy is complete.</summary>
+        </member>
+        <member name="F:VL.Video.VirtualCamera.VCamReadResult.Torn">
+            <summary>All tries hit a concurrent write. The destination content is undefined.</summary>
         </member>
         <member name="T:Windows.Win32.System.Com.BINDPTR">
             <summary>Describes a pointer.</summary>

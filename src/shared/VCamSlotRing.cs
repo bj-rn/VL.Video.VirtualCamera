@@ -163,6 +163,71 @@ namespace VL.Video.VirtualCamera
             }
             return false;
         }
+
+        /// <summary>
+        /// Copies the latest published frame into <paramref name="destination"/>
+        /// only when it is a different frame than the last copied one. The test
+        /// compares the published slot index and the sequence of that slot, not
+        /// the frame counter: the writer stores the counter after the slot index.
+        /// Start with <paramref name="lastSlot"/> = -1.
+        /// </summary>
+        /// <param name="destination">Target buffer, at least <see cref="SlotSizeInBytes"/> long.
+        /// Not touched on <see cref="VCamReadResult.Unchanged"/> and <see cref="VCamReadResult.NoFrame"/>.
+        /// Undefined on <see cref="VCamReadResult.Torn"/>.</param>
+        /// <param name="lastSlot">Slot of the last copy. Updated only on <see cref="VCamReadResult.Copied"/>.</param>
+        /// <param name="lastSequence">Sequence of the last copy. Updated only on <see cref="VCamReadResult.Copied"/>.</param>
+        /// <param name="frameCounter">Frame counter at the time of the read. Zero on
+        /// <see cref="VCamReadResult.NoFrame"/>. Diagnostics only.</param>
+        public VCamReadResult ReadLatest(Span<byte> destination, ref int lastSlot, ref long lastSequence,
+            out long frameCounter)
+        {
+            if (destination.Length < slotSizeInBytes)
+                throw new ArgumentException("The destination is smaller than one slot.", nameof(destination));
+
+            frameCounter = 0;
+            for (var attempt = 0; attempt < 3; attempt++)
+            {
+                var slot = Volatile.Read(ref LatestSlotRef);
+                if (slot < 0 || slot >= slotCount)
+                    return VCamReadResult.NoFrame;
+
+                ref var sequence = ref SequenceRef(slot);
+                var sequenceBefore = Volatile.Read(ref sequence);
+                if ((sequenceBefore & 1) != 0)
+                    continue; // slot is being written right now
+
+                if (slot == lastSlot && sequenceBefore == lastSequence)
+                {
+                    frameCounter = Volatile.Read(ref FrameCounterRef);
+                    return VCamReadResult.Unchanged;
+                }
+
+                new ReadOnlySpan<byte>(SlotPointer(slot), slotSizeInBytes).CopyTo(destination);
+
+                if (Volatile.Read(ref sequence) == sequenceBefore)
+                {
+                    lastSlot = slot;
+                    lastSequence = sequenceBefore;
+                    frameCounter = Volatile.Read(ref FrameCounterRef);
+                    return VCamReadResult.Copied;
+                }
+            }
+            frameCounter = Volatile.Read(ref FrameCounterRef);
+            return VCamReadResult.Torn;
+        }
+    }
+
+    /// <summary>Result of <see cref="VCamSlotRing.ReadLatest"/>.</summary>
+    internal enum VCamReadResult
+    {
+        /// <summary>No slot is published, or the published index is out of range.</summary>
+        NoFrame,
+        /// <summary>The published frame is the last copied frame. The destination is not touched.</summary>
+        Unchanged,
+        /// <summary>The frame is copied and the copy is complete.</summary>
+        Copied,
+        /// <summary>All tries hit a concurrent write. The destination content is undefined.</summary>
+        Torn,
     }
 }
 #nullable restore

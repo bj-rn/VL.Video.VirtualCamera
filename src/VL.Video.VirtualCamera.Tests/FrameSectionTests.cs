@@ -137,6 +137,130 @@ public class FrameSectionTests
     }
 
     [Test]
+    public void ReadLatest_NoPublishedFrame_ReturnsNoFrame()
+    {
+        using var writer = VCamFrameSection.CreateLocal(_name, 16, 16);
+        using var reader = VCamFrameSection.TryOpen(_name, 16, 16, writable: false);
+        var destination = new byte[reader!.SlotSizeInBytes];
+        destination.AsSpan().Fill(0xAB);
+        int lastSlot = -1;
+        long lastSequence = 0;
+
+        Assert.That(reader.ReadLatest(destination, ref lastSlot, ref lastSequence, out _),
+            Is.EqualTo(VCamReadResult.NoFrame), "section not initialized");
+
+        writer.AttachAsWriter();
+        Assert.That(reader.ReadLatest(destination, ref lastSlot, ref lastSequence, out _),
+            Is.EqualTo(VCamReadResult.NoFrame), "no frame published yet");
+        Assert.That(lastSlot, Is.EqualTo(-1));
+        Assert.That(destination, Has.All.EqualTo(0xAB));
+    }
+
+    [Test]
+    public void ReadLatest_SecondReadWithoutWrite_IsUnchangedAndKeepsDestination()
+    {
+        using var writer = VCamFrameSection.CreateLocal(_name, 16, 16);
+        writer.AttachAsWriter();
+        writer.BeginWriteSlot().Fill(7);
+        writer.EndWriteSlot();
+
+        using var reader = VCamFrameSection.TryOpen(_name, 16, 16, writable: false);
+        var destination = new byte[reader!.SlotSizeInBytes];
+        int lastSlot = -1;
+        long lastSequence = 0;
+
+        Assert.That(reader.ReadLatest(destination, ref lastSlot, ref lastSequence, out var frameCounter),
+            Is.EqualTo(VCamReadResult.Copied));
+        Assert.That(frameCounter, Is.EqualTo(1));
+        Assert.That(destination, Has.All.EqualTo(7));
+        var slotAfterCopy = lastSlot;
+        var sequenceAfterCopy = lastSequence;
+
+        destination.AsSpan().Fill(0xAB);
+        Assert.That(reader.ReadLatest(destination, ref lastSlot, ref lastSequence, out _),
+            Is.EqualTo(VCamReadResult.Unchanged));
+        Assert.That(destination, Has.All.EqualTo(0xAB), "an unchanged read does not touch the destination");
+        Assert.That(lastSlot, Is.EqualTo(slotAfterCopy));
+        Assert.That(lastSequence, Is.EqualTo(sequenceAfterCopy));
+    }
+
+    [Test]
+    public void ReadLatest_AfterNewWrite_CopiesNewContent()
+    {
+        using var writer = VCamFrameSection.CreateLocal(_name, 16, 16);
+        writer.AttachAsWriter();
+        writer.BeginWriteSlot().Fill(1);
+        writer.EndWriteSlot();
+
+        using var reader = VCamFrameSection.TryOpen(_name, 16, 16, writable: false);
+        var destination = new byte[reader!.SlotSizeInBytes];
+        int lastSlot = -1;
+        long lastSequence = 0;
+        Assert.That(reader.ReadLatest(destination, ref lastSlot, ref lastSequence, out _),
+            Is.EqualTo(VCamReadResult.Copied));
+        var firstSlot = lastSlot;
+
+        writer.BeginWriteSlot().Fill(2);
+        writer.EndWriteSlot();
+        Assert.That(reader.ReadLatest(destination, ref lastSlot, ref lastSequence, out var frameCounter),
+            Is.EqualTo(VCamReadResult.Copied));
+        Assert.That(frameCounter, Is.EqualTo(2));
+        Assert.That(destination, Has.All.EqualTo(2));
+        Assert.That(lastSlot, Is.Not.EqualTo(firstSlot), "the writer never writes the published slot");
+    }
+
+    /// <summary>
+    /// With 3 slots the writer uses the slots 0, 1, 2, 0. After three more
+    /// writes the published slot index is the same as before, only the sequence
+    /// differs. The read must still copy.
+    /// </summary>
+    [Test]
+    public void ReadLatest_SameSlotIndexNewSequence_Copies()
+    {
+        using var writer = VCamFrameSection.CreateLocal(_name, 16, 16);
+        writer.AttachAsWriter();
+        writer.BeginWriteSlot().Fill(1);
+        writer.EndWriteSlot();
+
+        using var reader = VCamFrameSection.TryOpen(_name, 16, 16, writable: false);
+        var destination = new byte[reader!.SlotSizeInBytes];
+        int lastSlot = -1;
+        long lastSequence = 0;
+        Assert.That(reader.ReadLatest(destination, ref lastSlot, ref lastSequence, out _),
+            Is.EqualTo(VCamReadResult.Copied));
+        var firstSlot = lastSlot;
+        var firstSequence = lastSequence;
+
+        for (byte value = 2; value <= 1 + VCamProtocol.SlotCount; value++)
+        {
+            writer.BeginWriteSlot().Fill(value);
+            writer.EndWriteSlot();
+        }
+
+        Assert.That(reader.ReadLatest(destination, ref lastSlot, ref lastSequence, out var frameCounter),
+            Is.EqualTo(VCamReadResult.Copied));
+        Assert.That(frameCounter, Is.EqualTo(1 + VCamProtocol.SlotCount));
+        Assert.That(destination, Has.All.EqualTo(1 + VCamProtocol.SlotCount));
+        Assert.That(lastSlot, Is.EqualTo(firstSlot), "the writer publishes the same slot index again");
+        Assert.That(lastSequence, Is.Not.EqualTo(firstSequence));
+    }
+
+    [Test]
+    public void ReadLatest_DestinationTooSmall_Throws()
+    {
+        using var writer = VCamFrameSection.CreateLocal(_name, 16, 16);
+        writer.AttachAsWriter();
+        writer.BeginWriteSlot().Fill(1);
+        writer.EndWriteSlot();
+
+        var destination = new byte[writer.SlotSizeInBytes - 1];
+        int lastSlot = -1;
+        long lastSequence = 0;
+        Assert.Throws<ArgumentException>(() =>
+            writer.ReadLatest(destination, ref lastSlot, ref lastSequence, out _));
+    }
+
+    [Test]
     public void WrongSizeSection_OpenReturnsNull()
     {
         // A smaller section under the expected name (a squatter or stale layout)
@@ -194,6 +318,59 @@ public class FrameSectionTests
         writerTask.Wait();
 
         Assert.That(successfulReads, Is.GreaterThan(0));
+        Assert.That(tornReads, Is.Zero);
+    }
+
+    /// <summary>
+    /// Like <see cref="ConcurrentReads_AreNeverTorn"/> with <see cref="VCamFrameSection.ReadLatest"/>:
+    /// a result of Copied is never a torn frame.
+    /// </summary>
+    [Test]
+    public void ConcurrentReadLatest_CopiedIsNeverTorn()
+    {
+        using var writer = VCamFrameSection.CreateLocal(_name, 128, 128);
+        writer.AttachAsWriter();
+        writer.BeginWriteSlot().Fill(0);
+        writer.EndWriteSlot();
+
+        using var reader = VCamFrameSection.TryOpen(_name, 128, 128, writable: false);
+        Assert.That(reader, Is.Not.Null);
+
+        using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
+        var writerTask = Task.Run(() =>
+        {
+            byte value = 0;
+            while (!stop.IsCancellationRequested)
+            {
+                writer.BeginWriteSlot().Fill(value);
+                writer.EndWriteSlot();
+                value++;
+            }
+        });
+
+        long copiedReads = 0, tornReads = 0;
+        int lastSlot = -1;
+        long lastSequence = 0;
+        var destination = new byte[reader!.SlotSizeInBytes];
+        while (!stop.IsCancellationRequested)
+        {
+            if (reader.ReadLatest(destination, ref lastSlot, ref lastSequence, out _) == VCamReadResult.Copied)
+            {
+                copiedReads++;
+                var first = destination[0];
+                foreach (var b in destination)
+                {
+                    if (b != first)
+                    {
+                        tornReads++;
+                        break;
+                    }
+                }
+            }
+        }
+        writerTask.Wait();
+
+        Assert.That(copiedReads, Is.GreaterThan(0));
         Assert.That(tornReads, Is.Zero);
     }
 }

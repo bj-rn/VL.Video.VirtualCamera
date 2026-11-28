@@ -261,6 +261,24 @@ namespace VL.Video.VirtualCamera
             return ring.TryReadLatest(destination, out frameCounter);
         }
 
+        /// <summary>
+        /// Copies the latest published frame into <paramref name="destination"/>
+        /// only when it changed since the last copy (see <see cref="VCamSlotRing.ReadLatest"/>).
+        /// Returns <see cref="VCamReadResult.NoFrame"/> when the section is not
+        /// initialized by a writer yet.
+        /// </summary>
+        public VCamReadResult ReadLatest(Span<byte> destination, ref int lastSlot, ref long lastSequence,
+            out long frameCounter)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (!IsInitialized)
+            {
+                frameCounter = 0;
+                return VCamReadResult.NoFrame;
+            }
+            return ring.ReadLatest(destination, ref lastSlot, ref lastSequence, out frameCounter);
+        }
+
         public void Dispose()
         {
             if (disposed)

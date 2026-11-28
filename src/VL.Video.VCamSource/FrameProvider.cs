@@ -26,7 +26,10 @@ namespace VL.Video.VirtualCamera.VCamSource
         private static readonly TimeSpan StaleAfter = TimeSpan.FromSeconds(2);
         private const long ReopenIntervalTicks = TimeSpan.TicksPerSecond;
 
-        private readonly byte[] staging;
+        // The last good frame, the fill methods read it
+        private byte[] staging;
+        // The read target, swapped with staging after a complete copy
+        private byte[] readBuffer;
         private readonly string sectionName;
         private VCamRingBufferReader? reader;
         private VCamFrameSection? section;
@@ -35,7 +38,8 @@ namespace VL.Video.VirtualCamera.VCamSource
         private long lastReopenAttempt;
         private long lastSectionAttempt;
         private long sampleCount;
-        private long lastRingFrameCounter;
+        private int lastSlot = -1;
+        private long lastSequence;
         private long distinctFrames;
         private long repeatedFrames;
         private bool disposed;
@@ -61,6 +65,7 @@ namespace VL.Video.VirtualCamera.VCamSource
                     VCamProtocol.DefaultAllocatorSampleCount);
             }
             staging = new byte[Config.Width * Config.Height * VCamProtocol.BytesPerPixel];
+            readBuffer = new byte[staging.Length];
             sectionName = VCamProtocol.SectionName(Config.Width, Config.Height,
                 VCamProtocol.ResolveSectionPrefix());
 
@@ -214,6 +219,7 @@ namespace VL.Video.VirtualCamera.VCamSource
                     lastReopenAttempt = DateTime.UtcNow.Ticks;
                     lastSectionAttempt = 0;
                     haveFrame = false;
+                    lastSlot = -1;
                     Array.Clear(staging);
                     return;
                 }
@@ -222,18 +228,15 @@ namespace VL.Video.VirtualCamera.VCamSource
                 // Frame Server instance creates it, consumer instances open it)
                 TryAttachSection();
 
-                if (section is not null && section.TryReadLatest(staging, out var frameCounter))
+                var result = section is null
+                    ? VCamReadResult.NoFrame
+                    : section.ReadLatest(readBuffer, ref lastSlot, ref lastSequence, out _);
+                if (result == VCamReadResult.Copied)
                 {
+                    // Only a complete copy replaces the last good frame
+                    (staging, readBuffer) = (readBuffer, staging);
                     haveFrame = true;
-                    if (frameCounter != lastRingFrameCounter)
-                    {
-                        lastRingFrameCounter = frameCounter;
-                        distinctFrames++;
-                    }
-                    else
-                    {
-                        repeatedFrames++;
-                    }
+                    distinctFrames++;
                 }
                 else
                 {
@@ -250,6 +253,7 @@ namespace VL.Video.VirtualCamera.VCamSource
                 section = null;
                 lastSectionAttempt = 0;
                 haveFrame = false;
+                lastSlot = -1;
                 Array.Clear(staging);
             }
         }
@@ -405,6 +409,7 @@ namespace VL.Video.VirtualCamera.VCamSource
             reader = null;
             section?.Dispose();
             section = null;
+            lastSlot = -1;
             sectionAnchor?.Dispose();
             sectionAnchor = null;
         }
