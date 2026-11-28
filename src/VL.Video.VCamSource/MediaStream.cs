@@ -46,6 +46,9 @@ namespace VL.Video.VirtualCamera.VCamSource
         private IMFMediaEventQueue* queue;
         private IMFStreamDescriptor* descriptor;
         private IMFVideoSampleAllocatorEx* allocator;
+        private bool allocatorInitialized;
+        // The media type of the last start. A restart without a type uses it.
+        private IMFMediaType* currentType;
         private MF_STREAM_STATE state;
         private Guid format;
         private long sampleDuration;
@@ -184,9 +187,20 @@ namespace VL.Video.VirtualCamera.VCamSource
                 {
                     if (type is not null)
                     {
+                        type->AddRef();
+                        if (currentType is not null)
+                            currentType->Release();
+                        currentType = type;
+
+                        if (allocatorInitialized)
+                        {
+                            allocator->UninitializeSampleAllocator();
+                            allocatorInitialized = false;
+                        }
                         // The depth caps how far the pipeline can request ahead and
                         // is configured on the vvvv node via the buffer header
                         allocator->InitializeSampleAllocator((uint)provider.Config.AllocatorSampleCount, type);
+                        allocatorInitialized = true;
                         var subtypeKey = MF_MT_SUBTYPE;
                         Guid subtype;
                         type->GetGUID(&subtypeKey, &subtype);
@@ -212,6 +226,12 @@ namespace VL.Video.VirtualCamera.VCamSource
                             // Keep the config based pacer
                         }
                         EventTrace.Info($"format:{format:B} duration:{sampleDuration}");
+                    }
+                    else if (!allocatorInitialized && currentType is not null)
+                    {
+                        // A restart after Stop: initialize the allocator again
+                        allocator->InitializeSampleAllocator((uint)provider.Config.AllocatorSampleCount, currentType);
+                        allocatorInitialized = true;
                     }
 
                     pacer.Reset();
@@ -244,6 +264,7 @@ namespace VL.Video.VirtualCamera.VCamSource
                     DrainPendingTokens();
                     pacer.Reset();
                     allocator->UninitializeSampleAllocator();
+                    allocatorInitialized = false;
                     var empty = Guid.Empty;
                     queue->QueueEventParamVar((uint)MF_EVENT_TYPE.MEStreamStopped, &empty, new HRESULT(HR.S_OK), null);
                     state = MF_STREAM_STATE.MF_STREAM_STATE_STOPPED;
@@ -282,8 +303,10 @@ namespace VL.Video.VirtualCamera.VCamSource
                     return HR.E_NOINTERFACE;
                 typed = (IMFVideoSampleAllocatorEx*)requested;
 
+                // The new allocator is not initialized. The next Start initializes it.
                 var previous = allocator;
                 allocator = typed;
+                allocatorInitialized = false;
                 if (previous is not null)
                     previous->Release();
                 return HR.S_OK;
@@ -298,6 +321,7 @@ namespace VL.Video.VirtualCamera.VCamSource
             IMFMediaEventQueue* queue;
             IMFStreamDescriptor* descriptor;
             IMFVideoSampleAllocatorEx* allocator;
+            IMFMediaType* currentType;
             lock (gate)
             {
                 queue = this.queue;
@@ -306,6 +330,9 @@ namespace VL.Video.VirtualCamera.VCamSource
                 this.descriptor = null;
                 allocator = this.allocator;
                 this.allocator = null;
+                allocatorInitialized = false;
+                currentType = this.currentType;
+                this.currentType = null;
                 DrainPendingTokens();
             }
 
@@ -325,6 +352,8 @@ namespace VL.Video.VirtualCamera.VCamSource
                 descriptor->Release();
             if (allocator is not null)
                 allocator->Release();
+            if (currentType is not null)
+                currentType->Release();
 
             provider.Dispose();
         }
@@ -581,21 +610,25 @@ namespace VL.Video.VirtualCamera.VCamSource
         {
             EventTrace.Info($"value:{value}");
             var newState = (MF_STREAM_STATE)value;
-            if (state == newState)
-                return HR.S_OK;
-            switch (newState)
+            // Start and Stop take the same gate. Monitor is reentrant.
+            lock (gate)
             {
-                case MF_STREAM_STATE.MF_STREAM_STATE_STOPPED:
-                    return Stop();
-                case MF_STREAM_STATE.MF_STREAM_STATE_PAUSED:
-                    if (state != MF_STREAM_STATE.MF_STREAM_STATE_RUNNING)
-                        return HR.MF_E_INVALID_STATE_TRANSITION;
-                    state = newState;
+                if (state == newState)
                     return HR.S_OK;
-                case MF_STREAM_STATE.MF_STREAM_STATE_RUNNING:
-                    return Start(null);
-                default:
-                    return HR.MF_E_INVALID_STATE_TRANSITION;
+                switch (newState)
+                {
+                    case MF_STREAM_STATE.MF_STREAM_STATE_STOPPED:
+                        return Stop();
+                    case MF_STREAM_STATE.MF_STREAM_STATE_PAUSED:
+                        if (state != MF_STREAM_STATE.MF_STREAM_STATE_RUNNING)
+                            return HR.MF_E_INVALID_STATE_TRANSITION;
+                        state = newState;
+                        return HR.S_OK;
+                    case MF_STREAM_STATE.MF_STREAM_STATE_RUNNING:
+                        return Start(null);
+                    default:
+                        return HR.MF_E_INVALID_STATE_TRANSITION;
+                }
             }
         }
 
@@ -603,7 +636,8 @@ namespace VL.Video.VirtualCamera.VCamSource
         {
             if (value == 0)
                 return HR.E_POINTER;
-            *(int*)value = (int)state;
+            lock (gate)
+                *(int*)value = (int)state;
             return HR.S_OK;
         }
 
