@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <IsPackable>false</IsPackable>
@@ -14,9 +14,9 @@
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.*" />
     <PackageReference Include="VL.TestFramework" Version="$(VLVersion)" />
     <!-- Runtime deps of the VL platform not covered by vvvv.exe's deps.json in a test process -->
-    <PackageReference Include="System.Interactive" Version="6.0.1" />
-    <PackageReference Include="Microsoft.Extensions.Hosting" Version="8.0.*" />
-    <PackageReference Include="Microsoft.Extensions.ObjectPool" Version="8.0.*" />
+    <PackageReference Include="System.Interactive" Version="7.0.1" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.*" />
+    <PackageReference Include="Microsoft.Extensions.ObjectPool" Version="10.0.*" />
   </ItemGroup>
 
   <ItemGroup>

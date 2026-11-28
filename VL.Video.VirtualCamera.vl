@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Document xmlns:p="property" Id="ad7jGxx8eYVzl5uI3tB6bi" LanguageVersion="2025.7.4" Version="0.128">
   <NugetDependency Id="R9OGEb7pAu2JD5DfjqcjaY" Location="VL.CoreLib" Version="2025.7.4" />
-  <PlatformDependency Id="K2fmMZtcagIsCxL0iM0oOa" Location="./lib/net8.0/VL.Video.VirtualCamera.dll" IsForward="true" />
+  <PlatformDependency Id="K2fmMZtcagIsCxL0iM0oOa" Location="./lib/net10.0/VL.Video.VirtualCamera.dll" IsForward="true" />
   <Patch Id="wRrp4NALUr7spMaSEYwYKM">
     <Canvas Id="0LsGKi7GilAk5DuXVWREBQ" DefaultCategory="Main" BordersChecked="false" CanvasType="FullCategory" />
     <Node Name="Application" Bounds="100,100" Id="kJ8yPG7SsqGaRWwo2REE9L">

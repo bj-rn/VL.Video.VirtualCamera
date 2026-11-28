@@ -20,7 +20,7 @@ public class PackageTests
 
     // The vvvv installation this library targets; override with the VVVV_DIR environment variable.
     private static string VvvvDir =>
-        Environment.GetEnvironmentVariable("VVVV_DIR") ?? @"D:\vvvv\vvvv_gamma_7.4-win-x64";
+        Environment.GetEnvironmentVariable("VVVV_DIR") ?? @"D:\vvvv\vvvv_gamma_8.0-0439";
 
     [OneTimeSetUp]
     public void Setup()
@@ -43,13 +43,15 @@ public class PackageTests
         _env = null;
     }
 
-    [Test]
+    // Load the main document first. After a help patch loads it as a package,
+    // VL.TestFramework 8.0 cannot load it as a plain document.
+    [Test, Order(1)]
     public async Task MainDocumentCompiles()
     {
         await _env!.LoadAndTestAsync(Path.Combine(PackageDir, "VL.Video.VirtualCamera.vl"));
     }
 
-    [TestCaseSource(nameof(HelpPatches))]
+    [TestCaseSource(nameof(HelpPatches)), Order(2)]
     public async Task HelpPatchCompiles(string path)
     {
         await _env!.LoadAndTestAsync(path);
