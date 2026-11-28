@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using NUnit.Framework;
 
 namespace VL.Video.VirtualCamera.Tests;
@@ -171,5 +172,75 @@ public class PixelCopyTests
             30, 20, 10, 255,  30, 20, 10, 255,  30, 20, 10, 255,
         };
         Assert.That(actual, Is.EqualTo(expected));
+    }
+
+    // Source width, source height, target width, target height
+    private static readonly object[] SizeCases =
+    {
+        new object[] { 4, 4, 4, 4 },          // same size, multiple of 16 bytes
+        new object[] { 7, 3, 7, 3 },          // same size, scalar loop after the vector loop
+        new object[] { 1, 1, 1, 1 },          // same size, one pixel
+        new object[] { 3, 2, 9, 6 },          // scale up
+        new object[] { 16, 12, 5, 4 },        // scale down
+        new object[] { 4, 8, 10, 8 },         // bars left and right
+        new object[] { 8, 4, 8, 10 },         // bars top and bottom
+        new object[] { 5, 7, 13, 11 },        // odd sizes, odd space for the bars
+        new object[] { 3, 5, 8, 9 },          // odd space for the bars
+        new object[] { 640, 360, 1920, 1080 }, // scaled width above 1024
+        new object[] { 1, 1, 6, 5 },          // one pixel source
+        new object[] { 9, 6, 1, 1 },          // one pixel target
+    };
+
+    [TestCaseSource(nameof(SizeCases))]
+    public void Copy_EqualsReference(int sourceWidth, int sourceHeight, int targetWidth, int targetHeight)
+    {
+        var source = new byte[sourceWidth * sourceHeight * 4];
+        new Random(1234).NextBytes(source);
+
+        foreach (var swapRedBlue in new[] { false, true })
+        {
+            var expected = new byte[targetWidth * targetHeight * 4];
+            var actual = new byte[expected.Length];
+            expected.AsSpan().Fill(0xAB);
+            actual.AsSpan().Fill(0xAB);
+
+            PixelCopy.CopyReference(source, sourceWidth, sourceHeight, swapRedBlue,
+                targetWidth, targetHeight, expected);
+            PixelCopy.Copy(source, sourceWidth, sourceHeight, swapRedBlue,
+                targetWidth, targetHeight, actual);
+
+            Assert.That(actual, Is.EqualTo(expected), $"swapRedBlue: {swapRedBlue}");
+        }
+    }
+
+    /// <summary>Prints the time per 1920x1080 frame of Copy and CopyReference.</summary>
+    [Test, Explicit("Timing only")]
+    public void Timing_1080p()
+    {
+        Measure("RGBA 1920x1080 same size", 1920, 1080);
+        Measure("RGBA 1280x720 to 1920x1080", 1280, 720);
+    }
+
+    private static void Measure(string name, int sourceWidth, int sourceHeight)
+    {
+        const int targetWidth = 1920, targetHeight = 1080, iterations = 20;
+        var source = new byte[sourceWidth * sourceHeight * 4];
+        new Random(5).NextBytes(source);
+        var destination = new byte[targetWidth * targetHeight * 4];
+
+        double Run(Action action)
+        {
+            action();
+            var stopwatch = Stopwatch.StartNew();
+            for (var i = 0; i < iterations; i++)
+                action();
+            return stopwatch.Elapsed.TotalMilliseconds / iterations;
+        }
+
+        var fast = Run(() => PixelCopy.Copy(source, sourceWidth, sourceHeight, true,
+            targetWidth, targetHeight, destination));
+        var reference = Run(() => PixelCopy.CopyReference(source, sourceWidth, sourceHeight, true,
+            targetWidth, targetHeight, destination));
+        TestContext.Out.WriteLine($"{name}: Copy {fast:F3} ms, CopyReference {reference:F3} ms per frame");
     }
 }

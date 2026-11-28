@@ -34,7 +34,20 @@
             Copies the source frame into the camera sized destination. Fast path is a
             straight copy, otherwise the image is scaled with nearest neighbor
             sampling, letterboxed with black bars and swizzled to BGRA as needed.
+            The output is byte identical to <see cref="M:VL.Video.VirtualCamera.PixelCopy.CopyReference(System.ReadOnlySpan{System.Byte},System.Int32,System.Int32,System.Boolean,System.Int32,System.Int32,System.Span{System.Byte})"/>.
             </summary>
+        </member>
+        <member name="M:VL.Video.VirtualCamera.PixelCopy.CopyReference(System.ReadOnlySpan{System.Byte},System.Int32,System.Int32,System.Boolean,System.Int32,System.Int32,System.Span{System.Byte})">
+            <summary>Scalar reference implementation, kept for verification.</summary>
+        </member>
+        <member name="M:VL.Video.VirtualCamera.PixelCopy.SwapRedBlueOpaque(System.ReadOnlySpan{System.Byte},System.Span{System.Byte})">
+            <summary>
+            Swaps red and blue and sets alpha to 255 for buffers of the same size.
+            Does 4 pixels per step with SSSE3.
+            </summary>
+        </member>
+        <member name="M:VL.Video.VirtualCamera.PixelCopy.SwizzleRedBlue(System.UInt32)">
+            <summary>Swaps byte 0 and byte 2 of a little endian pixel.</summary>
         </member>
         <member name="T:VL.Video.VirtualCamera.ProducerStats">
             <summary>
