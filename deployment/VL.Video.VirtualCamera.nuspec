@@ -2,7 +2,7 @@
 <package xmlns="http://schemas.microsoft.com/packaging/2011/10/nuspec.xsd">
   <metadata>
     <id>VL.Video.VirtualCamera</id>
-    <version>0.1.0</version>
+    <version>1.0.0</version>
     <title>VL.Video.VirtualCamera</title>
     <authors>bj-rn</authors>
     <owners>bj-rn</owners>
