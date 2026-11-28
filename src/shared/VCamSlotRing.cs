@@ -142,26 +142,14 @@ namespace VL.Video.VirtualCamera
             if (destination.Length < slotSizeInBytes)
                 return false;
 
-            for (var attempt = 0; attempt < 3; attempt++)
-            {
-                var slot = Volatile.Read(ref LatestSlotRef);
-                if (slot < 0 || slot >= slotCount)
-                    return false;
+            // With lastSlot = -1 the result Unchanged cannot occur.
+            var lastSlot = -1;
+            long lastSequence = 0;
+            if (ReadLatest(destination, ref lastSlot, ref lastSequence, out var counter) != VCamReadResult.Copied)
+                return false;
 
-                ref var sequence = ref SequenceRef(slot);
-                var sequenceBefore = Volatile.Read(ref sequence);
-                if ((sequenceBefore & 1) != 0)
-                    continue; // slot is being written right now
-
-                new ReadOnlySpan<byte>(SlotPointer(slot), slotSizeInBytes).CopyTo(destination);
-
-                if (Volatile.Read(ref sequence) == sequenceBefore)
-                {
-                    frameCounter = Volatile.Read(ref FrameCounterRef);
-                    return true;
-                }
-            }
-            return false;
+            frameCounter = counter;
+            return true;
         }
 
         /// <summary>

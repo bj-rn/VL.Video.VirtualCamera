@@ -270,60 +270,9 @@ public class FrameSectionTests
     }
 
     /// <summary>
-    /// Writer publishes frames continuously, each filled with a single byte value.
-    /// Every successful read must return a uniformly filled buffer, anything mixed
-    /// would be a torn read that the seqlock failed to detect.
-    /// </summary>
-    [Test]
-    public void ConcurrentReads_AreNeverTorn()
-    {
-        using var writer = VCamFrameSection.CreateLocal(_name, 128, 128);
-        writer.AttachAsWriter();
-        writer.BeginWriteSlot().Fill(0);
-        writer.EndWriteSlot();
-
-        using var reader = VCamFrameSection.TryOpen(_name, 128, 128, writable: false);
-        Assert.That(reader, Is.Not.Null);
-
-        using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
-        var writerTask = Task.Run(() =>
-        {
-            byte value = 0;
-            while (!stop.IsCancellationRequested)
-            {
-                writer.BeginWriteSlot().Fill(value);
-                writer.EndWriteSlot();
-                value++;
-            }
-        });
-
-        long successfulReads = 0, tornReads = 0;
-        var destination = new byte[reader!.SlotSizeInBytes];
-        while (!stop.IsCancellationRequested)
-        {
-            if (reader.TryReadLatest(destination, out _))
-            {
-                successfulReads++;
-                var first = destination[0];
-                foreach (var b in destination)
-                {
-                    if (b != first)
-                    {
-                        tornReads++;
-                        break;
-                    }
-                }
-            }
-        }
-        writerTask.Wait();
-
-        Assert.That(successfulReads, Is.GreaterThan(0));
-        Assert.That(tornReads, Is.Zero);
-    }
-
-    /// <summary>
-    /// Like <see cref="ConcurrentReads_AreNeverTorn"/> with <see cref="VCamFrameSection.ReadLatest"/>:
-    /// a result of Copied is never a torn frame.
+    /// The writer publishes frames continuously. It fills each frame with one byte value.
+    /// A result of Copied must always give a uniformly filled buffer. A mixed buffer
+    /// is a torn read that the seqlock did not detect.
     /// </summary>
     [Test]
     public void ConcurrentReadLatest_CopiedIsNeverTorn()
