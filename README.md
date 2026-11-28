@@ -213,8 +213,11 @@ deployment/                      nuspec for publishing
 Build everything (both assemblies and the tests):
 
 ```
-dotnet build src\VL.Video.VirtualCamera.sln
+dotnet build -c Release src\VL.Video.VirtualCamera.sln
 ```
+
+The node DLL in `lib\net8.0` is committed. Build it as Release before a
+commit: vvvv runs a Debug build without JIT optimization.
 
 Publish the media source DLL (requires the Visual Studio C++ build tools and a
 Windows 11 SDK for the NativeAOT linker):
