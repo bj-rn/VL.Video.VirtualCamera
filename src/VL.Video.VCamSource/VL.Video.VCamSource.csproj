@@ -11,7 +11,7 @@
        DllGetClassObject exports. -->
 
   <PropertyGroup>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <!-- The DLL is only ever loaded by the Windows 11 virtual camera pipeline,
          platform guard warnings for older Windows versions do not apply -->
     <NoWarn>$(NoWarn);CA1416</NoWarn>

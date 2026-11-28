@@ -5,7 +5,7 @@ using System.Runtime.InteropServices.Marshalling;
 namespace VL.Video.VirtualCamera.VCamSource.Interop
 {
     // Hand declared COM server interfaces for the media source, implemented by the
-    // classes in this project and exposed through .NET 8 source generated COM
+    // classes in this project and exposed through .NET source generated COM
     // (GeneratedComClass / StrategyBasedComWrappers), which works under NativeAOT.
     //
     // All methods are PreserveSig with the managed int return being the HRESULT and
