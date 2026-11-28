@@ -17,7 +17,8 @@ Skia:    SKImage -> SKImageToVideoStream [Graphics.Skia.Video] -> VirtualCamera 
 
 - Windows 11 (build 22000 or newer). The underlying `MFCreateVirtualCamera` API
   does not exist on Windows 10, the node reports this on its Status pin.
-- vvvv gamma 7.4 (VL.Core 2025.7.4)
+- vvvv gamma 8.0, preview build 0439 or later (VL.Core 2026.8.0). vvvv gamma
+  7.4 runs on .NET 8 and cannot load this package.
 - One time registration of the camera media source with administrator rights,
   see Installation.
 
@@ -206,7 +207,7 @@ The repository follows the layout of other VL packages:
 VL.Video.VirtualCamera.vl        minimal document that references and forwards the assembly
 src/
   VL.Video.VirtualCamera.sln     solution with all three projects
-  VL.Video.VirtualCamera/        the vvvv facing assembly (VirtualCamera node), builds to lib/net8.0
+  VL.Video.VirtualCamera/        the vvvv facing assembly (VirtualCamera node), builds to lib/net10.0
   VL.Video.VCamSource/           the media source COM DLL (NativeAOT, no VL dependency)
   VL.Video.VirtualCamera.Tests/  NUnit tests, see Testing
   shared/                        shared buffer protocol (file, frame section, seqlock, color conversion), compiled into both assemblies and the tests
@@ -221,8 +222,10 @@ Build everything (both assemblies and the tests):
 dotnet build -c Release src\VL.Video.VirtualCamera.sln
 ```
 
-The node DLL in `lib\net8.0` is committed. Build it as Release before a
-commit: vvvv runs a Debug build without JIT optimization.
+The node DLL in `lib\net10.0` is committed. Build it as Release before a
+commit: vvvv runs a Debug build without JIT optimization. The build needs the
+.NET 10 SDK. The VL packages come from the vvvv package feed in
+`NuGet.config`.
 
 Publish the media source DLL (requires the Visual Studio C++ build tools and a
 Windows 11 SDK for the NativeAOT linker):
@@ -240,7 +243,7 @@ vvvv.exe --package-repositories D:\_dev\_vl-libs -o VL.Video.VirtualCamera.vl
 
 The interop follows the conventions of VL.Video in VL.StandardLibs: Win32 and
 Media Foundation calls go through CsWin32 (`NativeMethods.txt`), the COM server
-side of the media source uses .NET 8 source generated COM
+side of the media source uses .NET source generated COM
 (`GeneratedComInterface` / `GeneratedComClass`), which works under NativeAOT.
 
 ## Testing
@@ -279,7 +282,7 @@ The tests run on Windows 10 or 11 without registering anything:
    and its writer thread. Exactly one side must dispose the resources.
 9. **PackageTests**: headless compile checks via VL.TestFramework. The main
    document and every help patch are compiled against a real vvvv installation
-   (default `D:\vvvv\vvvv_gamma_7.4-win-x64`, override with the `VVVV_DIR`
+   (default `D:\vvvv\vvvv_gamma_8.0-0439`, override with the `VVVV_DIR`
    environment variable). This validates the node import, all pin names and the
    help patch wiring without opening the editor.
 
