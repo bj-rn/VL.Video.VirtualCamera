@@ -42,7 +42,7 @@ jobs:
 
     # Change this to vvvv/PublishVLNuget@1.1.0 when that version is released.
     - name: Publish VL Nuget
-      uses: bj-rn/PublishVLNuget@feature/oidc-trusted-publishing
+      uses: vvvv/PublishVLNuget@1.1.0
       with:
         csproj: src\VL.Video.VirtualCamera\VL.Video.VirtualCamera.csproj
         nuspec: deployment\VL.Video.VirtualCamera.nuspec
